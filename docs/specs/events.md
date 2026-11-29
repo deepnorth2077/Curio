@@ -115,8 +115,8 @@ payload 里以 `_text_id` 结尾或叫 `text_id` 的字段，值是 `txt_<ULID>`
 
 | 动词 | 范围 | 谁 | payload |
 | --- | --- | --- | --- |
-| `question.asked` | 尝试、来源或无 | learner | `{question_id, text_id, attachment_id?}`。在活动进行中提的问题带 `attempt_id` 和 `content`；在活动页面但没有进行中的尝试时只带 `content`；其他地方提的两者都不带 |
-| `question.answered` | 无 | learner、caregiver | `{question_id, text_id}` |
+| `question.asked` | 来源或无 | learner | `{question_id, text_id, node_id?}`（2026-11-29 按 `docs/specs/questions.md` 第 2 节改）：在活动里提的带 `content`、不带 `attempt_id`，payload 不带 `node_id`；在星球页上提的不带 `content`，payload 必须有 `node_id`；其他地方两者都没有。拍照提问的 `attachment_id` 以后要用再加 |
+| `question.answered` | 无 | system（`sys:navigator`）、caregiver | `{question_id, text_id, model?}`（2026-11-29 按 `questions.md` 第 2 节改）：领航员答的 actor 是 `sys:navigator`，`model` 是 1～64 个字符的模型名；家长答的不带 `model` |
 | `repair.opened` | 看来源 | learner、system | `{ticket_id, source, node_id?, item_id?, misconception?, attachment_id?}`。`source: item`（做题时答错产生）：必须带 `content`，必须有 `item_id`，不能有 `node_id`（知识点就是 `content.node_id`）。`source: photo`（拍照录入）：不能带 `content`，必须有 `attachment_id`，`node_id` 可选（拍照时常常还不知道属于哪个知识点）；有 `misconception` 时必须有 `node_id`，否则误区不知道是哪个知识点的 |
 | `repair.linked` | 无 | learner、caregiver、system | `{ticket_id, node_id, misconception?}`：给错题补上或改正所属的知识点（例如拍照错题经过诊断之后） |
 | `repair.practiced` | 无 | learner | `{ticket_id, correct}` |
@@ -148,6 +148,7 @@ payload 里以 `_text_id` 结尾或叫 `text_id` 的字段，值是 `txt_<ULID>`
 | --- | --- | --- | --- |
 | `import.voided` | 无 | caregiver | `{batch_id, reason: wrong_learner \| duplicate \| bad_data \| other}`；作废一整批导入 |
 | `attachment.erased` | 无 | caregiver | `{attachment_id, reason: requested \| mistake \| other}`；附件的密钥已销毁 |
+| `question.erased` | 无 | caregiver | `{question_id, reason: requested \| mistake \| other}`（2026-11-29，`docs/specs/questions.md` 第 2、7 节）：删整个问题，它的所有问法和回答的文字都算被删 |
 | `text.erased` | 无 | learner、caregiver | `{text_id, reason: requested \| mistake \| other \| orphan \| lost}`；删除一段私人文字（第 4 节）。`orphan`：没有事件引用的文字；`lost`：文字已经永久找不回来（例如设备丢失） |
 | `profile.set` | 无 | caregiver | `{rev, entry_year, textbooks}`；舰长资料的完整一份，不是增量。`rev` 正整数；`entry_year` 整数 2010～2040；`textbooks` 必填对象，可以是 `{}`，键只能是 `math`（值 `renjiao`）、`science`（值 `jiaoke`）。详见 `docs/specs/profile.md` 第 1 节 |
 | `navigator.chosen` | 无 | learner | `{rev, navigator_id}`；舰长选了哪位领航员。`rev` 正整数，保存时取当前生效的 `rev` 加 1，第一次是 1；`actor.id` 必须等于 `learner_id`；`navigator_id` 是 `nav.` 加小写字母、数字、连字符，总长不超过 40，**不**校验它在不在发布包里。详见 `docs/specs/navigators.md` 第 3 节 |
