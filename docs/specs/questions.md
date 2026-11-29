@@ -1,6 +1,6 @@
 # 规格：问领航员 · 提问、回答存下来、信号站（#86，主线第 6b 步）
 
-- 状态：提议（2026-11-29 Claude 起草；方向和范围由 Luka 2026-11-29 拍板；等跨模型审阅）
+- 状态：提议，第 2 稿（2026-11-29 Claude 起草，方向和范围由 Luka 拍板；同日按 Codex 审阅 7 条修订，见 #274 评论和 `docs/reviews/pr-274.md`）
 - 依据：ADR-013（问答直接进备份）、ADR-012 与 `docs/specs/ai.md`（AI 接口和上下文）、`docs/specs/events.md`（第 3.2 节提问动词、第 4 节私人文字、第 5 节摄入）、`docs/specs/backup.md`（第 3.6 节门槛、第 4～7 节格式和恢复）、`docs/activity-contract.md`（`note_question`、`question_available`）
 - 实现任务（按顺序，每段单独开 PR）：
   - **6b-1 存储和备份**：设备存储第 3 版（加 `texts` 仓库）、内核认得两个提问动词和 `text.erased`、问题投影、`backup-manifest/2`、`tools/backup_ref.py` 能解开新备份。**存储格式，要独立审，先写验收测试。**
@@ -33,50 +33,58 @@
 
 - `app/store.js` 的 `DB_VERSION` 从 2 升到 3，**只加一个仓库**：`texts`，`keyPath: "text_id"`，存 `private-text/1` 对象（`schemas/private-text.schema.json`，不改）。`upgrade(db, oldVersion)` 照现有写法：`oldVersion < 3` 时建 `texts`。旧仓库不动。
 - `snapshot()` 多读一个 `texts`（数组，按 `text_id` 排序）。
-- 新的写入接口（都在一个读写事务里完成）：
-  - `addQuestion({text, event})`：先写文字，再写引用它的事件（`events.md` 第 4.1 节「先文字，后事件」）。两者同一个事务，要么都写进，要么都不写。
-  - `addAnswer({text, event})`：同上。
-  - `eraseTexts({text_ids, event})`：写 `text.erased` 事件，并在同一个事务里从 `texts` 删掉这些 `text_id`。
-- **文字长度**：问题 1～200 个字符（和 `ai.md` 第 2 节一致）；回答去掉首尾空白后最多 500 个字符（`private-text/1` 的上限），超过时截成前 499 个字符加「…」。
+- **写入只有一个入口**：现有的串行提交器（`app/commit.js`）扩成「**一条事件 + 若干段文字**」：`commit(raw, receipt, {putTexts: [...], deleteTexts: [...]})`。在同一个读写事务里写事件原文、它的收据、要加的文字、要删的文字，`device_seq` 照旧加一；**事务提交以后**才把事件交给内存里的日志。事务失败什么都不写，界面保留舰长打的字，可以再点一次。三种用法：
+  - 提问：一条 `question.asked` + 问题文字。**存成功以后**才去问 AI。
+  - 回答：一条 `question.answered` + 回答文字。提交前再查一次：这个问题已经被删了，就**不存这个回答**（直接丢掉）。
+  - 删除：一条 `text.erased`（指向问题文字）+ 删掉这条问题下的全部文字（第 7 节）。
+  - 每次都只有**一条事件**，所以不存在「删了一半」。
+- **文字长度**：问题 1～200 个字符（和 `ai.md` 第 2 节一致）；回答去掉首尾空白后最多 500 个字符（`private-text/1` 的上限），超过时按 Unicode 码点截成前 499 个加「…」（不会把一个字切成两半）。
 
 ### 2. 事件（改 `events.md` 第 3.2 节）
 
 | 动词 | 范围 | 谁 | payload |
 | --- | --- | --- | --- |
-| `question.asked` | 来源或无 | learner | `{question_id, text_id, node_id?}`。在活动里提的：带 `content`（就是这次活动的来源），**不带** `attempt_id`（不进尝试，免得影响尝试的合法性判断），payload 不带 `node_id`（知识点就是 `content.node_id`）。在星球页上提的：不带 `content`，payload 必须有 `node_id`。别的地方提的：两者都没有。 |
-| `question.answered` | 无 | system（`sys:navigator`）、caregiver | `{question_id, text_id, model?}`。领航员答的：actor 是 `{type: "system", id: "sys:navigator"}`，`model` 是发请求时用的模型名（1～64 个字符）。家长答的（这一步不做界面，格式先留着）：actor 是 caregiver，不带 `model`。 |
-| `text.erased` | 无 | learner、caregiver | 不变：`{text_id, reason}`。这一步只有家长删除，`reason: requested`。 |
+| `question.asked` | 来源或无 | learner | `{question_id, text_id, node_id?}`。在活动里提的：带 `content`（这次活动的来源），**不带** `attempt_id`（不进尝试，不影响掌握度和尝试的合法性判断），payload 不带 `node_id`。在星球页上提的：不带 `content`，payload 必须有 `node_id`。别的地方提的：两者都没有。`content` 和 `node_id` 同时出现，校验拒收。 |
+| `question.answered` | 无 | system（`sys:navigator`）、caregiver | `{question_id, text_id, model?}`。领航员答的：actor 是 `{type: "system", id: "sys:navigator"}`，`model` 是**发出请求那一刻**正在用的模型名（1～128 个字符）。家长答的（这一步不做界面，格式先留着）：actor 是 caregiver，不带 `model`。 |
+| `text.erased` | 无 | learner、caregiver | 不变：`{text_id, reason}`。这一步只有家长删除，指向**问题文字**，`reason: requested`。 |
 
 - `question_id` 是 `q_<ULID>`（`events.md` 第 1 节的 ID 表里已经有）。
 - `question.asked` 不再支持 `attachment_id`（拍照提问不在这一步，以后要用再加回来）。
-- 内核 `kernel/js/validate.js` 把这三个动词加进可摄入的表，按上表检查范围、actor 和 payload。
+- **三处校验一起改，用同一组正反样例**：`schemas/event.schema.json`、`kernel/js/validate.js`、`tools/backup_ref.py` 里的事件检查。现在的 schema 还是旧形状（带 `attachment_id`、不认 payload `node_id`、`question.answered` 不认 system 和 `model`），6b-1 要一起改掉。
+- 「这个问题是从星球页提的」只有星球页的代码知道；校验只能管形状。星球页、活动里各自造事件，各自有测试。
+- `ai-settings.js` 的模型名也限制在 1～128 个字符，保证付了钱的回答一定存得下。
 
 ### 3. 问题投影（改 `events.md` 第 6.4 节的「问题」一条）
 
-`projectQuestions(events, learnerId)` → 按提问时间从新到旧的数组，每项：
+`projectQuestions(events, learnerId)` → `{algorithm_version: 1, questions: [...], conflicts: [...]}`：
 
-```json
-{"question_id": "q_…", "asked_at": "…", "node_id": "biology.genetics.chromosome-intro" | null,
- "question_text_id": "txt_…", "answer": {"text_id": "txt_…", "model": "deepseek-flash", "at": "…"} | null,
- "erased": false}
-```
+- 只看这个 `learner_id` 的事件，排序一律用完整排序键 `(occurred_at, device_id, device_seq, event_id)`（`events.md` 第 2 节）。
+- `questions` 按提问的排序键从新到旧，每项：
 
-- `node_id`：`content.node_id` 或 payload 的 `node_id`，都没有就是 `null`。
-- `answer`：同一个 `question_id` 上排序键最小的那条 `question.answered`；没有就是 `null`。
-- `erased`：问题的 `text_id` 有 `text.erased` 就是 `true`。被删的问题不出现在信号站，也不进上下文；投影里留着它，只是标记。
-- 同一个 `question_id` 有多条 `question.asked`：排序键最小的生效（不变）。没有 `question.asked` 的回答不生效（不变）。
-- **投影不读文字**（`events.md` 第 4.3 节）：界面要显示时，按 `text_id` 去 `texts` 里取。取不到的显示「这段文字不在这台设备上」。
+  ```json
+  {"question_id": "q_…", "asked_at": "…", "node_id": "biology.genetics.chromosome-intro" | null,
+   "question_text_id": "txt_…", "answer": {"text_id": "txt_…", "model": "deepseek-flash", "at": "…"} | null,
+   "answer_text_ids": ["txt_…"], "erased": false}
+  ```
+
+  - `node_id`：`content.node_id` 或 payload 的 `node_id`，都没有就是 `null`。
+  - `answer`：同一个 `question_id` 上排序键最小的那条 `question.answered`；没有就是 `null`。
+  - `answer_text_ids`：这个问题下**所有**回答的 `text_id`（包括没被选上的，比如两台设备各答了一次），删除和清理时用。
+  - `erased`：问题文字有 `text.erased` 就是 `true`。**问题被删，整条问答都算删了**（包括它下面所有的回答，不管什么时候、从哪台设备来）。
+- `conflicts`：同一个 `question_id` 多条 `question.asked` 里没生效的；没有 `question.asked` 的回答。格式照 `events.md` 第 6.4 节其他投影。
+- **投影不读文字**（`events.md` 第 4.3 节）。
 
 ### 4. 提问和回答的流程
 
-1. 舰长提交问题 → 外壳生成 `question_id`、`text_id`，`addQuestion` 写入 → 界面上立刻显示问题和「领航员正在想……」。
-2. 外壳按 `ai.md` 拼上下文，调 `ai.ask("tutor.ask", {question, context, history})`。
-   - `history`：**同一颗星**（`node_id` 相同）最近 3 条**已回答、没被删**的问答，按时间从旧到新，不管隔了几天。不在任何星里的问题，`history` 为空。
+1. 舰长提交问题 → 外壳生成 `question_id`、`text_id`，按第 1 节写入问题。**写入失败**：保留舰长打的字，提示「没存上，再点一次」，不问 AI。
+2. 写入成功 → 显示问题和「领航员正在想……」，记下**这一刻**正在用的配置（模型名一起记下），调 `ai.ask("tutor.ask", {question, context, history})`。
+   - `history`：**同一颗星**（`node_id` 相同）里，问题和回答两段文字都在、都没被删的问答，取最近 3 条，从旧到新，不管隔了几天。文字取不到的那条跳过，**界面上的「这段文字不在这台设备上」永远不会进 `history`**。不在任何星里的问题，`history` 为空。
    - 上下文的 `where`：活动里是 `"activity"`，星球页上是 `"star"`。
-3. 成功 → `addAnswer` 写入回答文字和 `question.answered`（`model` 取正在用的那份配置的模型名）→ 显示回答。
-4. 失败（`ai.md` 第 6 节的任何一种，包括没设置、没网、余额不足、今天问完了）→ 问题已经存着，不写回答。对孩子显示 `childErrorMessage` 的那句话，再加一句：「问题先存着，等会儿可以在信号站点『再问一次』。」
-5. **再问一次**：信号站里还没回答的问题旁边有「再问一次」按钮，按同样的流程第 2、3 步再问；成功就补上 `question.answered`。不新建问题。
-6. 只读窗口（没拿到写入权）不能提问，提问按钮置灰并写「请在正在用的那个窗口里问」。
+3. **一次只问一个**：舰长的问题在等回答时，各处的提问按钮都置灰。`ai.ask` 有一个问题还没回来时又收到**另一个**问题，回 `{ok: false, error: "busy"}`，不能把前一个问题的回答交给后一个（6a 的 `createAi` 现在会这样，6b-1 一起改）。
+4. 成功 → 按第 1 节写入回答（`model` 是第 2 步记下的那个）→ 显示回答。
+5. 失败（`ai.md` 第 6 节的任何一种，包括 `busy`）→ 问题已经存着，不写回答。对孩子显示 `childErrorMessage` 的那句话，再加一句：「问题先存着，等会儿可以在信号站点『再问一次』。」
+6. **再问一次**：信号站里还没回答的问题旁边有「再问一次」，**用存着的那条问题**（同一个 `question_id`、同一段问题文字）走第 2、4 步，成功就补上 `question.answered`。不新建问题。
+7. 只读窗口（没拿到写入权）不能提问，提问按钮置灰并写「请在正在用的那个窗口里问」。
 
 ### 5. 在哪里提问
 
@@ -91,33 +99,44 @@
 - 每条：问题、回答（或「还没回答」加「再问一次」）、日期；回答下面小字写模型名。
 - 点星球名跳到那颗星的星球页。
 
-### 7. 家长页：问答记录
+### 7. 家长页：问答记录，删除和清理
 
-- 「AI 领航员」卡片下面加「问答记录」：同信号站的列表，每条多一个「删除」按钮。
-- 删除：确认以后用 `submitCaregiver`（家长身份）写一条事件 `eraseTexts`，删掉这条的**问题文字和回答文字**（两个 `text_id`，各一条 `text.erased`，同一个事务）。旁边写一句：「删掉的只从这台设备上消失；以前做的备份里还有。」（ADR-013）
-- 删掉的问答：信号站不再显示，也不再进上下文的 `history`。
+- 「AI 领航员」卡片下面加「问答记录」：同信号站的列表，每条多一个「删除」按钮。旁边写一句：「删掉的只从这台设备上消失；以前做的备份里还有。」（ADR-013）
+- **删除**：确认以后，用家长身份按第 1 节提交**一条** `text.erased`（指向问题文字），同一个事务里删掉问题文字和 `answer_text_ids` 里的全部回答文字。
+- **清理**（`sweepErased`）：从 `texts` 里删掉**被删问题的所有文字**：问题文字有 `text.erased` 的，连同它下面全部回答的文字（按投影的 `answer_text_ids`），以及任何直接被 `text.erased` 指到的文字。它不写事件，重复做没有副作用。在这些时候各做一次：
+  - 外壳打开、拿到写入权以后；
+  - 每一批恢复提交以后，以及点了「不恢复了」以后；
+  - **导出备份之前**：导出时也再过滤一遍，被删问题的文字一律不写进备份。
+- 这样，删除事件和文字就算一时没有在同一个事务里删干净（比如恢复做到一半被打断、另一台设备迟到的回答），下次打开或下次导出时也会清掉：**删掉的问答不会再出现在界面上，也不会出现在以后做的备份里**。
+- 删掉的问答：信号站不显示，不进 `history`。
 
 ### 8. 备份：`backup-manifest/2`
 
 在 `backup.md` 第 4 节的基础上：
 
+- 外层 `curio-backup/1`（文件头、加密、压缩、`end` 行）**不变**。
 - 清单 `schema` 为 `backup-manifest/2`，`counts` 多一个键，正好六个：`{"inbox","receipt","import","archive","release","text"}`。
-- 记录部分在 `release` 之后加 `text` 部分，按 `text_id` 排序，每行 `{"t":"text","v":{…private-text/1…}}`，`v` 符合 `schemas/private-text.schema.json`。
-- 文件头、加密、压缩、`end` 行都不变（`curio-backup/1` 不变）。
-- **写**：外壳只写 `backup-manifest/2`。
-- **读**：`backup-manifest/1` 和 `/2` 都认；`/1` 当作没有文字。
-- **恢复**（`backup.md` 第 6.3 节加两步）：
-  1. 文字：备份里每个 `text_id`，本机 `texts` 里没有的写进去；有、内容相同的跳过；有、内容不同的保留本机的，算一条冲突，记进这次导入记录的 `quarantined_new`（不新建隔离格式）。
-  2. **删除先应用**：恢复的事件写完以后，所有被 `text.erased` 指到的 `text_id`，从 `texts` 里删掉（不管是本机原有的还是刚恢复的）。和文字、事件在同一个恢复事务里。
+- 记录部分在 `release` 之后加 `text` 部分，按 `text_id` 排序、不重复，每行 `{"t":"text","v":{…private-text/1…}}`，`v` 符合 `schemas/private-text.schema.json`，**`v.learner_id` 必须等于清单的 `learner_id`**，不满足整个文件按「坏了」处理。
+- **写**：外壳只写 `backup-manifest/2`；写之前先清理（第 7 节），被删问题的文字不写。
+- **读**：
+  - 新外壳：`/1`（五个键，没有 `text` 部分）和 `/2`（六个键）都认；`/1` 当作没有文字。
+  - 旧外壳读到 `/2`：现有代码会在恢复前回「请先更新」（`app/backup.js` 第 10 步），这是想要的结果，不用改旧代码。
+- **恢复**（`backup.md` 第 6.3 节，现有的分批、标记、「接着恢复」「不恢复了」都不变，只多处理文字）：
+  1. **计划时先查冲突**：备份里某个 `text_id` 本机已经有、而内容不同 → 停下，不写任何东西，告诉家长「这个备份和这台设备上的问答对不上，没有恢复」。（`text_id` 是设备生成的 ULID，正常情况下不会撞；撞了说明文件或设备出了问题，停下最安全。）
+  2. 本机没有的文字放进计划；**被删问题的文字**（按本机已有的和备份里带来的全部事件算）不放进计划。
+  3. 文字跟着事件分批写进去（和现有的「每批最多 500 项」同一套，文字也算一项）。
+  4. 每批提交以后、以及「不恢复了」以后，做一次清理（第 7 节）。所以就算中途被打断，留下来的东西也是安全的：被删的问答不会显示，下次备份也不会带上。
+  5. 「接着恢复」同一个文件时，事件已经在、文字还没写的，照样补上。
+  6. 「干净的设备」（`backup.md` 第 5 节）的判断加上 `texts` 也是空的；有文字就不算干净。
 - 可读导出（「导出成文字」）这一步不带问答。
-- **`tools/backup_ref.py`** 照样能 `decode` 新备份，并能列出文字（`backup.md` 里「不靠 Curio 也能解开备份」的承诺）。
-- 检查规则（`backup.md` 第 4 节末尾）照旧全部适用：键要正好六个、部分顺序不能乱、行数和 `counts` 一致。
+- **`tools/backup_ref.py`**：`decode` 新备份要**退出码 0**，并把文字解析成记录（不能只把明文打出来、退出码 3）。
+- **固定样例文件**：保留现有的 `/1` 备份样例（gzip 和不压缩各一份），再加 `/2` 的两份；JS 和 Python 都要读这四份。
 
 ### 9. 旧设备升级
 
 - 存储第 2 版的设备打开新外壳：自动升到第 3 版，`texts` 是空的，原有仓库一条不少。
 - 第 1 版、空设备：照现有分支建全部仓库。
-- 升级测试用假的 IndexedDB（照 `app/test/store-upgrade.test.js` 的写法）：0→3、1→3、2→3，三种都核对原有数据不变、`texts` 存在。
+- 升级测试用假的 IndexedDB（照 `app/test/store-upgrade.test.js`），**而且要放进数据再升**：第 1、2 版各放入收件原文、收据、导入记录、带过来的、发布包、身份、恢复密钥、序号、「上次恢复没做完」的标记，升到第 3 版后逐项逐字节比较。0→3、1→3、2→3 三种都做。真浏览器里的升级由 6b-3 的恢复演练顺带核对。
 
 ## 测试接缝
 
@@ -135,20 +154,29 @@
 
 | 情况 | 期望 |
 | --- | --- |
-| 第 2 版存储里有 5 条收件、1 个发布包，升到第 3 版 | 5 条、1 个都在，`texts` 存在且为空 |
-| 在活动里提问 | `question.asked` 带 `content`、不带 `attempt_id`、payload 没有 `node_id` |
+| 第 2 版存储里放了收件、收据、导入记录、发布包、标记，升到第 3 版 | 全部逐字节不变，`texts` 存在且为空 |
+| 在活动里提问 | `question.asked` 带 `content`、不带 `attempt_id`、payload 没有 `node_id`；掌握度不变 |
 | 在星球页上提问 | 不带 `content`，payload 有 `node_id` |
-| 星球页提问又带了 `content` | 内核拒收 |
-| AI 回答 | `question.answered` 的 actor 是 `sys:navigator`，`model` 是正在用的模型名；回答文字存进 `texts` |
-| AI 回答 600 个字 | 存进去的是前 499 个字加「…」 |
+| 事件同时带 `content` 和 payload `node_id` | JS、JSON Schema、Python 三处都拒收 |
+| `question.answered` 由 `sys:navigator` 发、带 128 个字符的 `model` | 三处都接收；129 个字符三处都拒收 |
+| 提问时存储写入失败 | 不调 `ai.ask`，界面保留打的字 |
+| AI 回答 | `question.answered` 的 `model` 是发请求那一刻的模型名（中途换了配置也不变）；回答文字存进 `texts` |
+| AI 回答 600 个字，第 499、500 个字是 emoji 之类的非 BMP 字符 | 存进去的是前 499 个码点加「…」，没有半个字 |
+| 一个问题在等回答时又问另一个 | 第二个回 `busy`；第一个的回答只给第一个 |
 | 问 AI 失败 | 只有 `question.asked` 和问题文字，没有回答；信号站显示「再问一次」 |
 | 再问一次成功 | 同一个 `question_id` 有了 `question.answered`，问题没有多出一条 |
-| 同一颗星已有 5 条问答（其中 1 条被删） | `history` 是没删的最近 3 条，从旧到新 |
-| 家长删除一条 | 两条 `text.erased`；`texts` 里两段文字都没了；信号站不显示；`history` 不含它 |
-| 备份（有 2 条问答）→ 干净设备恢复 | 2 条问答都在，信号站能看到 |
-| 备份做好以后删了一条 → 用这份旧备份恢复到原设备 | 被删的那条不回来（本机有删除记录，删除先应用） |
-| 用第 1 版备份恢复 | 照旧成功，`texts` 为空 |
-| `python tools/backup_ref.py decode` 新备份 | 解得开，能看到文字 |
+| 问题等回答时被家长删了，回答才回来 | 回答不存 |
+| 同一颗星已有 5 条问答（1 条被删、1 条的回答文字不在这台设备上） | `history` 是两段文字都在、没删的最近 3 条，从旧到新 |
+| 家长删除一条（这个问题有两条回答，来自两台设备） | 一条 `text.erased`；问题和两段回答文字都不在 `texts` 里；信号站不显示；`history` 不含它 |
+| 只有删除事件、文字还在（模拟中途被打断） | 打开外壳后清理掉；导出的备份里没有这几段文字 |
+| 备份（有 2 条问答）→ 干净设备恢复 | 2 条问答都在，信号站能看到，问题、回答、模型名逐字对得上 |
+| 备份做好以后删了一条 → 用这份旧备份恢复到原设备 | 被删的那条不回来 |
+| 恢复做到一半被打断，然后「接着恢复」或「不恢复了」 | 两种都：已有记录完好；被删的问答不显示；再导出一次，备份里没有被删的文字；之后还能正常提问 |
+| 备份里某个 `text_id` 和本机同号不同内容 | 恢复前停下，什么都不写 |
+| 备份里文字的 `learner_id` 和清单不同，或 `text_id` 重复 | 整个文件按「坏了」 |
+| 只有文字、没有别的记录的设备 | 不算干净，不能直接换成备份里那个孩子 |
+| 用第 1 版备份恢复到有问答的设备 | 照旧成功，原有问答还在 |
+| 四份固定样例（`/1`、`/2` 各 gzip 和不压缩） | JS 都读得出；`python tools/backup_ref.py decode` 都退出码 0，`/2` 的文字解析成记录 |
 
 ## 不做什么
 
