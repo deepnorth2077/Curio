@@ -103,7 +103,7 @@ export function assembleLearner(f) {
 }
 
 /**
- * 写一条「范围：无」的孩子事件：组装（device_seq 取 committer.nextSeq）→ 交给 committer（同一套摄入校验和串行写入）。
+ * 写一条「范围：无」的孩子事件：组装（device_seq 等提交器排到时才取）→ 交给 committer（同一套摄入校验和串行写入）。
  * @param {{identity: Identity, committer: ReturnType<typeof createCommitter>}} s
  * @param {{ids: Ids, now: () => string}} deps
  * @param {{verb: string, payload: object}} what
@@ -111,8 +111,13 @@ export function assembleLearner(f) {
  */
 export async function submitLearner(s, { ids, now }, { verb, payload }) {
   const event_id = ids.event();
-  const raw = assembleLearner({ event_id, identity: s.identity, device_seq: s.committer.nextSeq, occurred_at: now(), verb, payload });
-  const result = await s.committer.submit(raw, localReceipt(event_id, now()));
+  const occurred_at = now();
+  let raw;
+  // device_seq 等提交器排到时才取（#277）：等回答的提问可能正排在前面
+  const result = await s.committer.submit((device_seq) => {
+    raw = assembleLearner({ event_id, identity: s.identity, device_seq, occurred_at, verb, payload });
+    return raw;
+  }, localReceipt(event_id, now()));
   return { raw, result };
 }
 

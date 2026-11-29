@@ -112,7 +112,7 @@ export function navigatorPayload(n) {
 export function mountExploration({
   container, manifest, html, session, ids, now, content, mode = "first",
   doneStations = [], activityCompleted = false, onStatus = () => {}, navigator = null,
-  scheme = "light", palette = null, muted = false,
+  scheme = "light", palette = null, muted = false, onQuestion = null,
 }) {
   const contract = manifest.contract;
   const count = stationCount(manifest.id, manifest);
@@ -123,6 +123,8 @@ export function mountExploration({
       !manifest.emits.includes("observed")) throw new Error("活动清单和入口不符");
   // 选好的领航员（docs/specs/navigators.md 第 6 节）：外壳核对过哈希、按白名单查过、去掉了最外层 <svg>。形状不对就不发
   const pilot = navigatorPayload(navigator);
+  // 提问只接 1.2 模块（questions.md 第 5 节）：外壳给了接收的地方才告诉模块能问
+  const questions = contract === "activity/1.2" && typeof onQuestion === "function";
   const srcdoc = isolatedDocument(html);
   const doc = container.ownerDocument;
   let curScheme = scheme === "dark" ? "dark" : "light";
@@ -150,15 +152,16 @@ export function mountExploration({
   let queue = Promise.resolve();
   let timer, animation, pendingHeight;
 
-  // Both the event ID and device_seq are assigned at the front of this queue.
+  // The event ID is assigned at the front of this queue; device_seq when the committer reaches it,
+  // so a question saved from the side panel in between cannot take the same number (#277).
   async function write(verb, payload) {
     const event_id = ids.event(), occurred_at = now(), identity = session.identity;
-    const raw = assemble({
-      event_id, occurred_at, device_seq: session.committer.nextSeq, identity,
+    const source = (device_seq) => assemble({
+      event_id, occurred_at, device_seq, identity,
       actor: { type: "learner", id: identity.learner_id }, verb, attempt_id: attempt, content, payload,
     });
     try {
-      await session.committer.submit(raw, localReceipt(event_id, now()));
+      await session.committer.submit(source, localReceipt(event_id, now()));
     } catch (error) {
       // Do not let another activity claim a sequence after an uncertain transaction.
       session.committer.freeze();
@@ -211,7 +214,7 @@ export function mountExploration({
       frame.contentWindow.postMessage({
         contract, type: "init", payload: {
           age_band: manifest.age_band, lang: "zh-CN", phase: "observe",
-          completed_stations: previous, activity_completed: activityCompleted, question_available: false,
+          completed_stations: previous, activity_completed: activityCompleted, question_available: questions,
           ...(pilot ? { navigator: pilot } : {}),
           ...(contract === "activity/1.2" ? { scheme: curScheme, palette: { ...curPalette }, muted: curMuted } : {}),
         },
@@ -253,6 +256,9 @@ export function mountExploration({
       return;
     }
     if (m.type === "resize" && exact(p, ["h"])) { resize(p.h); return; }
+    // 孩子的提问交给外壳（questions.md 第 4、5 节）：领过星卡的重玩也能问，所以不看 attempt
+    if (m.type === "note_question" && questions && exact(p, ["text"]) && typeof p.text === "string" &&
+        (phase === "active" || phase === "completed")) { onQuestion(p.text); return; }
     // No handler for state, transient lesson observations, private text, AI, or grading.
     if (phase !== "active" || !attempt) return;
     if (m.type === "event" && exact(p, ["verb", "result"]) && p.verb === "observed" && manifest.emits.includes(p.verb)) {

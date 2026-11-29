@@ -21,6 +21,10 @@ import { renderParent, resetParent, leaveParent, abandonUnfinished, isClean, nee
   refreshProfile, currentGradeOf, needsProfileHint, PROFILE_TEXT } from "./parent.js";
 import { Sfx } from "./sfx.js";
 import { resolvePalette } from "./theme.js";
+import { createAi } from "./ai-client.js";
+import { readSettings } from "./ai-settings.js";
+import { buildContext } from "./ai-navigator.js";
+import { createAsker, askPanelHtml, bindAskPanel, recentFor, stationHtml, readQuestions, ASK_TEXT } from "./ask.js";
 
 /** 这个外壳实现的引擎等级（内容规格 3.8）。挑战的三种答案（选择、数字、分数）都支持；讲解、反思还没做，点开显示「这个还在做」。
  * 2：认得发布包里的 navigators（docs/specs/navigators.md 第 2 节）。 */
@@ -383,8 +387,8 @@ const app = {
   /** 首页是星图还是知识地铁（#233）：URL 的 #metro 记住它；从星、站进去的活动退出来回到这里 */ home: /** @type {"chart"|"metro"} */ ("chart"),
   /** 地铁上只看哪一条线（点左边的线名），null 是全部 */ metroLine: /** @type {string|null} */ (null),
   /** 知识地铁的显示方式（照原型 metroMode）：线路图或图鉴标本墙 */ metroMode: /** @type {"lines"|"cards"} */ ("lines"),
-  exploration: /** @type {null|{host: ReturnType<typeof mountExploration>|null, leaving: Promise<boolean>|null, failed:boolean}} */ (null),
-  view: /** @type {"chart"|"quiz"|"exploration"|"parent"|"pick"} */ ("chart"),
+  exploration: /** @type {null|{host: ReturnType<typeof mountExploration>|null, leaving: Promise<boolean>|null, failed:boolean, ask: null|{key: string, nodeId: string}}} */ (null),
+  view: /** @type {"chart"|"quiz"|"exploration"|"parent"|"pick"|"signals"} */ ("chart"),
   /** 领航员（docs/specs/navigators.md 第 3～5 节）：生效的选择（投影 navigator/1，还没选是 null）和显示的那位（发布包里没有领航员时是 null） */
   navChosen: /** @type {string|null} */ (null),
   navShown: /** @type {string|null} */ (null),
@@ -422,12 +426,138 @@ const parentEnv = () => ({
   reload: (toParent) => { if (toParent) location.hash = "#parent"; location.reload(); },
 });
 
+/* ============================================================
+   问领航员（docs/specs/questions.md 第 4～6 节，#277）：一个外壳只有一个 AI 入口，一次只问一个。
+   星球页的面板、动手探索旁边的面板、信号站都从同一份快照读（readQuestions），状态变了就各自重画
+   ============================================================ */
+const deviceStore = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
+const shellAi = createAi({ storage: deviceStore, canWrite: () => holdsLock() && app.mode === "writable" });
+const asker = createAsker({
+  session: () => app.session,
+  canAsk: () => app.mode === "writable" && !!app.session && !app.lockLost,
+  deps: () => ({ ...guardDeps({ ids, now }, () => app.lockLost), getSettings: () => readSettings(deviceStore), ai: shellAi }),
+  contextFor: (nodeId, where) => buildContext({
+    card: nodeId ? app.pack?.nodes.find((n) => n.id === nodeId) || null : null, activities: app.pack?.activities,
+    events: app.log?.events() || [], learnerId: app.session?.identity.learner_id, profile: app.profile?.profile,
+    nowMs: Date.now(), where,
+  }),
+  onChange: () => refreshAsk(),
+});
+/** 现在不能问时的一句话（只读窗口写「请在正在用的那个窗口里问」，规格第 4 节第 7 条）。 */
+const whyCantAsk = () => (app.mode === "readonly" || app.lockLost ? ASK_TEXT.readonly : whyCantStart());
+const canAskNow = () => app.mode === "writable" && !!app.session && !app.lockLost;
+/** 读一份快照里的问答（被删的已去掉，从新到旧）。没有存储或还没有身份时是空的。 */
+async function questionsNow() {
+  if (!app.store) return [];
+  const snap = await app.store.snapshot();
+  return snap.identity ? readQuestions(snap) : [];
+}
+const nodeTitle = (id) => app.pack?.nodes.find((n) => n.id === id)?.title || null;
+let askGen = 0;
+/** 状态变了（开始等、回答回来、出错）：星球页、动手探索旁边、信号站里看得见的那一处重画。 */
+function refreshAsk() {
+  if (app.view === "signals") renderSignals();
+  else if (app.view === "exploration") fillExploreAsk();
+  else if (app.view === "chart" && app.note) fillNoteAsk(app.note);
+}
+/** 把面板画进 slot；重画时孩子打的字由 asker 记着，焦点和光标放回原处。 */
+function paintAskPanel(slot, html, key, onAsk) {
+  const ta = slot.querySelector("textarea");
+  const focused = !!ta && document.activeElement === ta;
+  const caret = ta ? ta.selectionStart : 0;
+  slot.innerHTML = html;
+  const enabled = canAskNow();
+  bindAskPanel(slot, { key, asker, enabled, onAsk });
+  const na = /** @type {HTMLTextAreaElement|null} */ (slot.querySelector("textarea"));
+  if (focused && na && !na.disabled) { na.focus({ preventScroll: true }); na.setSelectionRange(caret, caret); }
+}
+/** 星球页的「问领航员」（规格第 5 节）：这颗星最近 3 条，下面接着问。事件不带 content，payload 带 node_id。 */
+async function fillNoteAsk(nodeId) {
+  const my = ++askGen;
+  const items = await questionsNow().catch((e) => { console.error(e); return []; });
+  const slot = /** @type {HTMLElement|null} */ (document.querySelector(`#notepane [data-askslot="${CSS.escape(nodeId)}"]`));
+  if (my !== askGen || !slot || app.note !== nodeId) return;
+  const key = "star:" + nodeId;
+  paintAskPanel(slot, askPanelHtml({ key, title: ASK_TEXT.button, items: recentFor(items, nodeId), asker, enabled: canAskNow(), why: whyCantAsk() }), key,
+    (text) => asker.ask(key, { text, node_id: nodeId, where: "star" }));
+}
+/** 动手探索旁边的面板（规格第 5 节）：活动 iframe 外面，模块里点「我有个问题」送来的问题和回答都显示在这里。 */
+async function fillExploreAsk() {
+  const run = app.exploration, side = /** @type {HTMLElement|null} */ (document.querySelector("#main .askside"));
+  if (!run || !run.ask || !side) return;
+  const my = ++askGen;
+  const items = await questionsNow().catch((e) => { console.error(e); return []; });
+  if (my !== askGen || app.exploration !== run) return;
+  const { key, nodeId } = run.ask;
+  side.hidden = false;
+  /** @type {HTMLElement} */ (side.querySelector(".askside-body")).innerHTML =
+    askPanelHtml({ key, title: "", items: recentFor(items, nodeId), asker, enabled: canAskNow(), why: whyCantAsk(), input: false });
+}
+
+/* ============================================================
+   信号站（规格第 6 节）：按星球分组列出问过的问题；没回答的可以「再问一次」；点星球名回到那颗星的星球页
+   ============================================================ */
+/** 从信号站点了星球名：回到星图后打开这颗星的笔记。 */
+let selectAfterHome = /** @type {string|null} */ (null);
+let sigGen = 0;
+async function renderSignals() {
+  app.view = "signals";
+  stopFloat();
+  syncNav();
+  renderExplorer();
+  renderNote();
+  const main = $("#main");
+  const my = ++sigGen;
+  let items;
+  try { items = await questionsNow(); } catch (e) { console.error(e); items = []; }
+  if (my !== sigGen || app.view !== "signals") return;
+  const first = !main.querySelector(".signals");
+  const top = first ? 0 : main.scrollTop;
+  main.innerHTML = stationHtml({ items, titleOf: nodeTitle, asker });
+  main.scrollTop = top;
+  if (first) /** @type {HTMLElement|null} */ (document.getElementById("sigTitle"))?.focus({ preventScroll: true });
+  for (const b of main.querySelectorAll("[data-retry]")) {
+    const qid = /** @type {HTMLElement} */ (b).dataset.retry || "";
+    const q = items.find((x) => x.question_id === qid);
+    /** @type {HTMLButtonElement} */ (b).disabled = !canAskNow() || asker.busy() || !q || q.question_text === null;
+    if (!canAskNow()) b.setAttribute("title", whyCantAsk());
+    b.addEventListener("click", () => {
+      if (!q) return;
+      asker.retry("q:" + qid, { question_id: qid, node_id: q.node_id, question_text: q.question_text });
+    });
+  }
+  // 正在等的「再问一次」：那一条的「还没回答」换成「领航员正在想……」
+  for (const li of main.querySelectorAll(".qa[data-qid]")) {
+    const qid = /** @type {HTMLElement} */ (li).dataset.qid || "";
+    if (asker.waiting("q:" + qid) !== null) {
+      const none = li.querySelector(".qa-a.none");
+      if (none) { none.textContent = ASK_TEXT.thinking; none.setAttribute("role", "status"); }
+    }
+  }
+  for (const a of main.querySelectorAll("[data-star]")) {
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      selectAfterHome = /** @type {HTMLElement} */ (a).dataset.star || null;
+      if (location.hash === "#chart") goHomeFromSignals(); else location.hash = "#chart";
+    });
+  }
+}
+/** 离开信号站回到星图或地铁；从星球名点进来的，打开那颗星的笔记。 */
+function goHomeFromSignals() {
+  app.home = homeOfHash(location.hash);
+  renderChart();
+  const id = selectAfterHome;
+  selectAfterHome = null;
+  if (id) selectPoint(id, { reveal: true });
+}
+
 /** 按当前的 view 重画。 */
 function renderCurrent() {
   if (app.view === "quiz" && app.quiz) renderQuiz();
   else if (app.view === "pick") renderPick();
   else if (app.view === "exploration" && app.exploration) return; // 保留已装入的实物和当前手势。
   else if (app.view === "parent") { syncNav(); renderExplorer(); renderParent(parentEnv()); }
+  else if (app.view === "signals") renderSignals();
   else renderChart();
 }
 
@@ -516,7 +646,7 @@ const homeName = () => (app.home === "metro" ? "地铁" : "星图");
  * 30 天没备份是一个小圆点，「还没填舰长资料」在工具条上是锁旁的小字（手机上是小圆点），读屏读出原话（profile.md 第 4 节：和备份提醒放在同一处）。
  */
 function syncNav() {
-  const cur = app.view === "parent" ? "parent" : app.home;
+  const cur = app.view === "parent" ? "parent" : app.view === "signals" ? "signals" : app.home;
   for (const a of document.querySelectorAll(".ribbon [data-view], .bottomnav [data-view]")) {
     a.setAttribute("aria-current", /** @type {HTMLElement} */ (a).dataset.view === cur ? "page" : "false");
   }
@@ -872,6 +1002,7 @@ function renderNote(model) {
   for (const l of pane.querySelectorAll("[data-specjump]")) {
     l.addEventListener("click", (e) => { e.preventDefault(); showSpecimens(/** @type {HTMLElement} */ (l).dataset.specjump || p.id); });
   }
+  if (pane.querySelector("[data-askslot]")) fillNoteAsk(p.id);
 }
 
 /** 从笔记的「任务」进一个活动：动手探索或挑战。 */
@@ -1336,13 +1467,17 @@ function openExploration(node, module) {
   const { manifest } = module;
   const session = app.session;
   const history = explorationProgress(session.log.events(), session.identity.learner_id, manifest.id, manifest);
-  const run = { host: null, leaving: null, failed:false };
+  const run = { host: null, leaving: null, failed:false, ask: /** @type {null|{key: string, nodeId: string}} */ (null) };
   app.exploration = run;
   app.view = "exploration";
   $("#main").innerHTML = `<section class="exploration" aria-labelledby="exploreTitle">
     <header class="quiz-head"><button type="button" class="back" data-act="leave" aria-label="退出探索，回到${homeName()}">${backIcon()} ${homeName()}</button>
     <div><h1 id="exploreTitle" tabindex="-1">${esc(manifest.title)}</h1><p class="sub">${esc(node.title)}</p></div></header>
-    <div class="explore-status"><p role="status">正在打开……</p><button type="button" class="btn" data-act="refresh" hidden>刷新</button></div><div class="workbench"></div></section>`;
+    <div class="explore-status"><p role="status">正在打开……</p><button type="button" class="btn" data-act="refresh" hidden>刷新</button></div>
+    <div class="explore-body"><div class="workbench"></div>
+      <aside class="askside" aria-label="领航员的回答" hidden><div class="askside-head"><b>${esc(ASK_TEXT.pilot)}</b><button type="button" class="close" data-act="askclose" aria-label="收起">${X_ICON}</button></div><div class="askside-body"></div></aside>
+    </div></section>`;
+  $("#main [data-act=askclose]").addEventListener("click", () => { /** @type {HTMLElement} */ ($("#main .askside")).hidden = true; });
   const back = $("#main [data-act=leave]");
   const panel = $("#main .explore-status");
   const status = panel.querySelector('[role="status"]');
@@ -1368,11 +1503,18 @@ function openExploration(node, module) {
 function startExploration(run, node, manifest, html, session, history, { status, refresh, panel, back }, navigator = null) {
   try {
     const scheme = effectiveScheme();
+    const content = Object.freeze({ node_id: node.id, activity_id: manifest.id, activity_kind: "simulation",
+      activity_version: manifest.version, content_release: app.pack.release.release_id });
     run.host = mountExploration({
       container: $("#main .workbench"), manifest, html, session, ids, now, navigator,
-      scheme, palette: resolvePalette(scheme), muted: Sfx.muted(),
-      content: Object.freeze({ node_id: node.id, activity_id: manifest.id, activity_kind: "simulation",
-        activity_version: manifest.version, content_release: app.pack.release.release_id }),
+      scheme, palette: resolvePalette(scheme), muted: Sfx.muted(), content,
+      // 模块里点「我有个问题」（questions.md 第 4、5 节）：先存，再问；问答显示在 iframe 外面的面板里
+      onQuestion(text) {
+        if (app.exploration !== run) return;
+        run.ask = { key: "act:" + node.id, nodeId: node.id };
+        fillExploreAsk();
+        asker.ask(run.ask.key, { text, content, where: "activity", fromModule: true });
+      },
       mode: history.activityCompleted ? "retry" : "first", ...history,
       onStatus(state) {
         if (app.exploration !== run) return;
@@ -1471,7 +1613,11 @@ function startChallenge(node, def) {
   pump();
 }
 
-/** 把当前意图组装成原始文字（只组装一次，重试用同一条）。 */
+/**
+ * 把当前意图组装成原始文字（只组装一次，重试用同一条，slice-1 规格 §184）。
+ * device_seq 等提交器排到它时才填（#277）：等回答的提问可能正排在前面，先读 nextSeq 会和它撞号。
+ * 组装以后 cur.raw 固定下来，「再试」交的是同一个 source，拿到的还是那一条原文。
+ */
 function assembleCurrent() {
   const z = /** @type {any} */ (app.quiz), s = /** @type {any} */ (app.session), p = z.q.pending;
   if (z.cur && z.cur.id === p.id) return z.cur;
@@ -1479,18 +1625,19 @@ function assembleCurrent() {
   const occurred_at = now();
   if (p.verb === "attempt.started") z.startedMs = Date.now();
   const payload = p.verb === "attempt.completed" ? { duration_ms: Math.max(0, Math.round(Date.now() - z.startedMs)) } : p.payload;
-  const raw = assemble({
-    event_id,
-    identity: s.identity,
-    device_seq: s.committer.nextSeq,
-    occurred_at,
-    actor: { type: "learner", id: s.identity.learner_id },
-    verb: p.verb,
-    attempt_id: z.attempt_id,
-    content: z.content,
-    payload,
-  });
-  z.cur = { id: p.id, raw, receipt: localReceipt(event_id, now()), verb: p.verb, payload };
+  const cur = { id: p.id, raw: /** @type {string|null} */ (null), receipt: localReceipt(event_id, now()), verb: p.verb, payload,
+    source: /** @type {(seq: number) => string} */ ((device_seq) => cur.raw ??= assemble({
+      event_id,
+      identity: s.identity,
+      device_seq,
+      occurred_at,
+      actor: { type: "learner", id: s.identity.learner_id },
+      verb: p.verb,
+      attempt_id: z.attempt_id,
+      content: z.content,
+      payload,
+    })) };
+  z.cur = cur;
   return z.cur;
 }
 
@@ -1502,7 +1649,7 @@ async function pump() {
   z.busy = true;
   renderQuiz();
   try {
-    await app.session.committer.submit(cur.raw, cur.receipt);
+    await app.session.committer.submit(cur.source, cur.receipt);
     if (app.quiz !== z) return;
     z.error = null;
     if (cur.verb === "item.answered") {
@@ -1925,7 +2072,7 @@ function lostLock() {
     const run = app.exploration;
     app.exploration = null;
     run.host?.destroy();
-    app.view = location.hash === "#parent" ? "parent" : "chart";
+    app.view = location.hash === "#parent" ? "parent" : location.hash === "#signals" ? "signals" : "chart";
   }
   if (app.mode === "stopped") return;
   app.mode = "readonly";
@@ -2030,7 +2177,7 @@ async function boot() {
     app.exploration?.host?.setTheme({ scheme: s, palette: resolvePalette(s) });
   };
   if (darkMq.addEventListener) darkMq.addEventListener("change", onDarkChange);
-  app.view = location.hash === "#parent" ? "parent" : "chart";
+  app.view = location.hash === "#parent" ? "parent" : location.hash === "#signals" ? "signals" : "chart";
   app.home = homeOfHash(location.hash);
   tree.collapsed = readCollapsed();
   applyCollapsed();
@@ -2067,12 +2214,18 @@ async function boot() {
   if (wide.addEventListener) wide.addEventListener("change", onWide); else wide.addListener(onWide);
   window.addEventListener("hashchange", async () => {
     closeDrawer(false);
-    if (app.exploration && location.hash === "#parent") {
+    const top = location.hash === "#parent" || location.hash === "#signals";
+    if (app.exploration && top) {
       if (!await closeExploration()) return;
-      if (location.hash !== "#parent") { renderChart(); return; }
+      if (location.hash !== "#parent" && location.hash !== "#signals") { renderChart(); return; }
     }
-    if (location.hash === "#parent") { if (app.view !== "parent") resetParent(); app.view = "parent"; }
-    else {
+    if (location.hash === "#parent") { if (app.view === "signals") sigGen++; if (app.view !== "parent") resetParent(); app.view = "parent"; }
+    else if (location.hash === "#signals") { if (app.view === "parent") leaveParent(); app.view = "signals"; }
+    else if (app.view === "signals") {
+      sigGen++;
+      if (app.mode !== "loading" && app.mode !== "stopped") goHomeFromSignals(); else app.home = homeOfHash(location.hash);
+      return;
+    } else {
       // 星图 / 地铁切换（#233）：在挑战、动手探索里只记下来，退出时回到这里
       const home = homeOfHash(location.hash), changed = home !== app.home;
       app.home = home;
