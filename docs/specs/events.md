@@ -116,7 +116,7 @@ payload 里以 `_text_id` 结尾或叫 `text_id` 的字段，值是 `txt_<ULID>`
 | 动词 | 范围 | 谁 | payload |
 | --- | --- | --- | --- |
 | `question.asked` | 来源或无 | learner | `{question_id, text_id, node_id?}`（2026-11-29 按 `docs/specs/questions.md` 第 2 节改）：在活动里提的带 `content`、不带 `attempt_id`，payload 不带 `node_id`；在星球页上提的不带 `content`，payload 必须有 `node_id`；其他地方两者都没有。拍照提问的 `attachment_id` 以后要用再加 |
-| `question.answered` | 无 | system（`sys:navigator`）、caregiver | `{question_id, text_id, model?}`（2026-11-29 按 `questions.md` 第 2 节改）：领航员答的 actor 是 `sys:navigator`，`model` 是 1～64 个字符的模型名；家长答的不带 `model` |
+| `question.answered` | 无 | system（`sys:navigator`）、caregiver | `{question_id, text_id, model?}`（2026-11-29 按 `questions.md` 第 2 节改）：领航员答的 actor 是 `sys:navigator`，`model` 是 1～128 个字符（按 Unicode 码点）的模型名；家长答的不带 `model` |
 | `repair.opened` | 看来源 | learner、system | `{ticket_id, source, node_id?, item_id?, misconception?, attachment_id?}`。`source: item`（做题时答错产生）：必须带 `content`，必须有 `item_id`，不能有 `node_id`（知识点就是 `content.node_id`）。`source: photo`（拍照录入）：不能带 `content`，必须有 `attachment_id`，`node_id` 可选（拍照时常常还不知道属于哪个知识点）；有 `misconception` 时必须有 `node_id`，否则误区不知道是哪个知识点的 |
 | `repair.linked` | 无 | learner、caregiver、system | `{ticket_id, node_id, misconception?}`：给错题补上或改正所属的知识点（例如拍照错题经过诊断之后） |
 | `repair.practiced` | 无 | learner | `{ticket_id, correct}` |

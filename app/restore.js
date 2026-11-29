@@ -1,13 +1,18 @@
 // 竖切片 6a：恢复计划和写进存储（docs/specs/backup.md 6.1～6.3、2.3；接口见 docs/specs/backup-api.md）。
 // planRestore 是纯函数：不碰存储、时间和随机数；runRestore、abandonRestore 只通过传进来的 store（规格 5.2）写。
-import { createLog } from "../kernel/js/log.js";
-import { SLICE_VERBS, isObject } from "../kernel/js/validate.js";
+import { replayInbox } from "../kernel/js/log.js";
+import { erasedTextIds } from "../kernel/js/questions.js";
+import { SLICE_VERBS, isObject, sameJson } from "../kernel/js/validate.js";
+import { sweepErased } from "./commit.js";
 
 /** 5.2：restoreBatch 一次最多 500 项。 */
 const BATCH = 500;
 const COUNTS = ["accepted", "duplicate", "not_yet_known", "quarantined_new", "quarantined_skipped", "archived", "releases"];
 /** 6.1 第 4 行：这四样都相同才是「同一个文件」。 */
 const SAME_FILE = ["file_created_at", "file_device_id", "file_salt", "file_learner_id"];
+
+/** 有孤立文字的设备也属于原来的孩子。发布包和设备设置不影响判断。 */
+export const isClean = (s) => !s.restoring && [s.inbox, s.receipts, s.imports, s.archive, s.texts ?? []].every((a) => !a.length);
 
 /** 按码点比较（规范 JSON 的键排序；不用 localeCompare）。 @param {string} a @param {string} b */
 function cmp(a, b) {
@@ -65,8 +70,7 @@ export function planRestore(existing, { header, backup }, { batchId, now, inputK
     marker = { ...existing.restoring }; // 沿用标记里的 batch_id，身份在第一次 restoreBegin 时已经换了
   } else {
     marker = { batch_id: batchId, started_at: now, ...file };
-    const clean = [existing.inbox, existing.receipts, existing.imports, existing.archive].every((a) => a.length === 0);
-    if (clean) identity = { learner_id: man.learner_id, device_id: me }; // device_id 不变（6.1 末段）
+    if (isClean(existing)) identity = { learner_id: man.learner_id, device_id: me }; // device_id 不变（6.1 末段）
     else if (man.learner_id !== identity.learner_id) return { ok: false, reason: "other_learner" };
   }
 
@@ -77,11 +81,17 @@ export function planRestore(existing, { header, backup }, { batchId, now, inputK
   const keyMismatch = confirmed && rk.digits !== inputKey;
 
   // 2. 本机的日志，和外壳启动时一样
-  const log = createLog();
-  for (const raw of existing.inbox) log.ingest(raw);
+  const localTexts = new Map((existing.texts ?? []).map((v) => [v.text_id, v]));
+  const missing = new Map();
+  for (const v of backup.texts ?? []) {
+    const local = localTexts.get(v.text_id);
+    if (!local) missing.set(v.text_id, v);
+    else if (!sameJson(local, v)) return { ok: false, reason: "text_conflict" };
+  }
+  const log = replayInbox(existing.inbox);
   const seenRaw = new Set(existing.inbox);
   const n = Object.fromEntries(COUNTS.map((k) => [k, 0]));
-  const items = [], acceptedIds = [];
+  const eventItems = [], acceptedIds = [], textRefs = new Map();
 
   // 3. 备份的收件表，按到达顺序。见过的原文只可能是重复或再进隔离区，只判断不摄入
   for (const raw of backup.inbox) {
@@ -92,16 +102,31 @@ export function planRestore(existing, { header, backup }, { batchId, now, inputK
       const e = JSON.parse(raw);
       const item = { inbox: raw, receipt: { event_id: e.event_id, recorded_at: now, source: "import", batch_id: marker.batch_id } };
       if (e.device_id === me) item.own_seq = e.device_seq;
-      items.push(item);
+      eventItems.push(item);
+      if (e.verb === "question.asked" || e.verb === "question.answered") textRefs.set(e.event_id, e.payload.text_id);
       acceptedIds.push(e.event_id);
       n.accepted++;
     } else if (r.result === "duplicate") n.duplicate++;
     else if (seen) n.quarantined_skipped++;
     else {
-      items.push({ inbox: raw });
+      eventItems.push({ inbox: raw });
       n[r.reason === "invalid" && notYetKnown(raw) ? "not_yet_known" : "quarantined_new"]++;
     }
   }
+
+  // 计划可以看全部已接收的事件来排除传入的文字，但不能据此删本机文字。
+  for (const id of erasedTextIds(log.events(), identity.learner_id)) missing.delete(id);
+  const items = [];
+  for (const item of eventItems) {
+    items.push(item);
+    const id = textRefs.get(item.receipt?.event_id);
+    if (missing.has(id)) {
+      items.push({ text: missing.get(id) });
+      missing.delete(id);
+    }
+  }
+  // 原文可能已经在本机（包括上次恢复的最后一项），这次只需补文字。
+  for (const text of missing.values()) items.push({ text });
 
   // 4. 带过来的收据和导入记录：比较键已经有的跳过
   const keys = new Set([
@@ -160,12 +185,16 @@ const LOCK_LOST = Symbol("lock_lost");
  */
 export async function runRestore(store, plan, { lockLost }) {
   let wrote = 0;
-  const tx = async (fn) => { if (lockLost()) throw LOCK_LOST; await fn(); };
+  const checkWrite = () => { if (lockLost()) throw LOCK_LOST; };
+  const tx = async (fn) => { checkWrite(); await fn(); };
   try {
+    const committed = replayInbox((await store.loadAll()).inbox);
     await tx(() => store.restoreBegin(plan.marker, plan.changeIdentity ? plan.identity : null, plan.recoveryKey));
     for (const b of plan.batches) {
       await tx(() => store.restoreBatch(b.items, b.ownSeqMax));
       wrote++;
+      for (const item of b.items) if (item.inbox !== undefined) committed.ingest(item.inbox);
+      await sweepErased(store, committed.events(), plan.identity.learner_id, checkWrite);
     }
     await tx(() => store.restoreEnd(plan.record));
     return { ok: true };
@@ -176,13 +205,16 @@ export async function runRestore(store, plan, { lockLost }) {
 
 /**
  * 6.3「不恢复了，就用现在这些」：用标记里的 batch_id 写一条 partial: true、计数全为 0 的导入记录，删掉标记。
- * @param {any} store @param {any} existing store.snapshot() 的结果 @param {{now: string}} opts
+ * @param {any} store @param {any} existing store.snapshot() 的结果 @param {{now: string, lockLost?: () => boolean}} opts
  */
-export async function abandonRestore(store, existing, { now }) {
+export async function abandonRestore(store, existing, { now, lockLost = () => false }) {
   if (!existing.restoring) return { ok: false, error: "store_failed" };
   const zeros = Object.fromEntries(COUNTS.map((k) => [k, 0]));
   try {
+    const checkWrite = () => { if (lockLost()) throw LOCK_LOST; };
+    checkWrite();
     await store.restoreAbandon(importRecord(existing.restoring, now, true, zeros));
+    await sweepErased(store, replayInbox(existing.inbox).events(), existing.identity.learner_id, checkWrite);
     return { ok: true };
   } catch {
     return { ok: false, error: "store_failed" };

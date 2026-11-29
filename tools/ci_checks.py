@@ -32,7 +32,12 @@ PROTECTED = ["schemas/*", "docs/*", "tools/*", "kit/*", ".github/*", "prompts/*"
              "kernel/vectors/*", "engine/vectors/*", "kernel/test/vectors.test.js", "engine/test/grading.test.js",
              "engine/test/quiz.test.js", "engine/test/quiz-1b.test.js", "app/test/commit.test.js", "app/test/resume.test.js", "app/test/fake-store.js",
              # 竖切片 6a 的黄金向量、样例文件和验收测试（docs/specs/backup.md）
-             "app/vectors/*", "tests/fixtures/*", "app/test/backup.test.js", "app/test/restore.test.js", "app/test/fake-backup-store.js"]
+             "app/vectors/*", "tests/fixtures/*", "app/test/backup.test.js", "app/test/restore.test.js", "app/test/fake-backup-store.js",
+             # 主线 6b-1 的验收测试（docs/specs/questions.md，测试代理写）。实现者自己的测试放在别的文件里，比如
+             # app/test/question-storage.browser.js、app/test/question-backup.test.js
+             "app/test/store-v3.test.js", "app/test/store-upgrade.test.js", "app/test/backup-v2.test.js", "app/test/ai-busy.test.js",
+             "app/test/question-kit.js", "app/test/questions-*.test.js",
+             "kernel/test/questions.test.js", "kernel/test/question-verbs.test.js", "kernel/test/question-verbs.fixtures.json"]
 ACT_PROMPT = re.compile(r"^prompts/(act\.[A-Za-z0-9._-]+?)(\.task)?\.md$")
 TASK_ARCHIVE = re.compile(r"^prompts/[A-Za-z0-9][A-Za-z0-9._-]*\.task\.md$")
 # kp/ 分支可以新增、修改本知识点活动的审查记录，以及本知识点自己的审查记录（ADR-009 增补 1）；不能删除

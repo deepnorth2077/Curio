@@ -77,8 +77,8 @@ function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Shared by save, unsaved connection tests and the request client. */
-export function prepareSettings(value) {
+/** 读回旧配置时保留以前允许的模型名，家长仍能打开、修改它和其余配置。 */
+function normalizeSettings(value) {
   if (!value || value.v !== 1 || typeof value.preset !== "string" || !Object.hasOwn(PRESETS, value.preset) ||
       typeof value.key !== "string" || typeof value.key_origin !== "string" || !isObject(value.extra)) {
     return invalid();
@@ -107,6 +107,13 @@ export function prepareSettings(value) {
     v: 1, preset: value.preset, base_url, model: value.model.trim(),
     key, key_origin: origin, extra, daily_calls: value.daily_calls,
   } };
+}
+
+/** 保存、测试连接和实际请求都受回答事件的模型名长度限制。 */
+export function prepareSettings(value) {
+  const result = normalizeSettings(value);
+  if (result.ok && [...result.settings.model].length > 128) return invalid("模型名最多 128 个字符。");
+  return result;
 }
 
 function readJson(storage, key) {
@@ -236,10 +243,10 @@ function tidyConfig(raw, index) {
   return out;
 }
 
-/** 正在用的那一份按原样严格检查（不先整理），和保存时的检查一致。 */
+/** 检查存档里的活动配置，保留升级前可以保存的模型名。 */
 function strictActive(raw, daily_calls) {
   if (!isObject(raw) || !CONFIG_FIELDS.every((f) => f === "extra" ? isObject(raw.extra) : typeof raw[f] === "string")) return false;
-  const checked = prepareSettings({ v: 1, preset: raw.kind, base_url: raw.base_url, model: raw.model, key: raw.key,
+  const checked = normalizeSettings({ v: 1, preset: raw.kind, base_url: raw.base_url, model: raw.model, key: raw.key,
     key_origin: raw.key_origin, extra: raw.extra, daily_calls });
   return checked.ok && checked.settings.key === raw.key;
 }
@@ -248,7 +255,7 @@ function strictActive(raw, daily_calls) {
 function toStore(raw) {
   if (!isObject(raw)) return null;
   if (raw.v === 1) {
-    const checked = prepareSettings(raw);
+    const checked = normalizeSettings(raw);
     if (!checked.ok) return null;
     const t = checked.settings;
     const isDeepSeek = t.preset === "compatible" && t.base_url === PRESETS.compatible.base_url;
@@ -273,7 +280,7 @@ export function readStore(storage) {
 
 export function readSettings(storage) {
   const store = readStore(storage);
-  return store ? prepareSettings(activeSettings(store)).settings : null;
+  return store ? prepareSettings(activeSettings(store)).settings ?? null : null;
 }
 
 /** 保存整份：正在用的那一份必须合格，别的整理后留着；最多 10 份。 */
