@@ -278,6 +278,20 @@ class TestBranches(Base):
         self.assertIsNone(ci_checks.ACT_PROMPT.match("prompts/act.quiz.frac/x.md"))
         self.assertEqual(ci_checks.ACT_PROMPT.match("prompts/act.quiz.frac.task.md").group(1), "act.quiz.frac")
 
+    def test_question_acceptance_tests_are_protected(self):
+        # 6b-1 的验收测试只能在 arch/ 改；实现者自己的测试文件不受保护（PR #276 审核）
+        for p in ["app/test/store-v3.test.js", "app/test/backup-v2.test.js", "app/test/ai-busy.test.js", "app/test/question-kit.js",
+                  "app/test/questions-flow.test.js", "app/test/questions-restore.test.js", "app/test/questions-fixtures.test.js",
+                  "kernel/test/questions.test.js", "kernel/test/question-verbs.fixtures.json"]:
+            self.assertTrue(ci_checks.match(p, ci_checks.PROTECTED), p)
+        for p in ["app/test/question-storage.browser.js", "app/test/question-backup.test.js", "app/test/questions.js"]:
+            self.assertFalse(ci_checks.match(p, ci_checks.PROTECTED), p)
+
+    def test_feat_may_not_change_question_acceptance_test(self):
+        self.r.write("app/test/questions-flow.test.js", "a"); self.r.baseline()
+        self.r.branch("feat/x"); self.r.write("app/test/questions-flow.test.js", "b"); self.r.commit()
+        self.assertEqual(self.blocked(self.r.check()), ["app/test/questions-flow.test.js"])
+
     def test_feat_may_touch_prototype(self):
         self.r.baseline(); self.r.branch("feat/x"); self.r.write("prototype/index.html", f"<html><style>{NOSELECT}</style></html>"); self.r.commit()
         self.ok(self.r.check())
