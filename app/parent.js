@@ -2,7 +2,9 @@
 // 导出成文字（第 9 节）、从备份恢复（6.3）、上次恢复没做完时的两个按钮。
 // 只通过 env 拿外壳的状态（存储、日志、写锁），不在模块顶层碰 DOM，Node 里也能导入。
 import { MESSAGES, generateKey, formatKey, parseKey, buildBackup, readBackup, fingerprint, buildExport } from "./backup.js";
-import { planRestore, runRestore, abandonRestore } from "./restore.js";
+import { planRestore, runRestore, abandonRestore, isClean } from "./restore.js";
+import { replayInbox } from "../kernel/js/log.js";
+import { sweepErased } from "./commit.js";
 import { projectProfile, schoolYear, grade, currentGradeOf } from "../kernel/js/profile.js";
 import { submitCaregiver } from "./session.js";
 import { buildContext } from "./ai-navigator.js";
@@ -18,6 +20,7 @@ export const TEXT = Object.freeze({
   keyDiffer: "和刚才的不一样，请对照纸上再看看",
   keyMismatch: "这台设备用的是另一把恢复密钥，两把都要留着",
   otherLearner: "这个备份是另一个孩子的，这台设备上已经有记录了",
+  textConflict: "这个备份和这台设备上的问答对不上，没有恢复",
   otherRestore: "上次恢复的是另一个备份，请先用它恢复完，或者点『不恢复了』",
   noSpace: "这台设备的空间不够了",
   selfCheck: "备份没做成，请再试一次",
@@ -42,8 +45,7 @@ const MISMATCH_FLAG = "curio.keyMismatch";
 const RESTORED_NOTE = "curio.restored";
 const DAY = 864e5;
 
-/** 6.1：干净 = 收件表、收据、导入记录、archive 都是空的，而且没有 restoring。 @param {any} s */
-export const isClean = (s) => !s.restoring && [s.inbox, s.receipts, s.imports, s.archive].every((a) => a.length === 0);
+export { isClean };
 
 /** 指纹显示成两组：3fa9 c021。 @param {string} fp */
 export const formatFingerprint = (fp) => `${fp.slice(0, 4)} ${fp.slice(4, 8)}`;
@@ -830,14 +832,16 @@ async function makeBackup(env, go, snap, digits) {
   const sc = app.pack && app.pack.release && app.pack.release.source_commit;
   const appCommit = typeof sc === "string" && /^[0-9a-f]{7,40}$/.test(sc) ? sc : "0000000";
   let r;
+  const events = replayInbox(snap.inbox).events();
   try {
+    if (env.holdsLock()) await sweepErased(app.store, events, snap.identity.learner_id);
     r = await buildBackup(snap, {
       digits, now: env.now(), random: (n) => crypto.getRandomValues(new Uint8Array(n)), appCommit,
       compression: typeof CompressionStream === "function" ? "gzip" : "none",
     });
   } catch (e) { console.error(e); r = { ok: false }; }
   if (!r.ok) return go({ screen: "home", msg: TEXT.selfCheck });
-  const ids = (app.log ? app.log.events() : []).map((e) => e.event_id);
+  const ids = events.map((e) => e.event_id);
   const blob = new Blob([r.bytes], { type: "application/octet-stream" });
   let canShare = false, file = null;
   try {
@@ -904,11 +908,14 @@ async function readForRestore(env, go, form) {
     const digits = /** @type {string} */ (parseKey(keyInput).digits);
     const snap = await env.app.store.snapshot();
     const plan = planRestore(snap, { header: r.header, backup: r.backup }, { batchId: env.newBatchId(), now: env.now(), inputKey: digits });
-    if (!plan.ok) return say(plan.reason === "other_learner" ? TEXT.otherLearner : TEXT.otherRestore);
+    if (!plan.ok) {
+      if (plan.reason === "text_conflict") return say(TEXT.textConflict);
+      return say(plan.reason === "other_learner" ? TEXT.otherLearner : TEXT.otherRestore);
+    }
     if (free != null) {
       const enc = new TextEncoder();
       let need = 0;
-      for (const it of plan.items) need += enc.encode(it.inbox ?? (it.release ? it.release.raw : JSON.stringify(it.archive))).length;
+      for (const it of plan.items) need += enc.encode(it.inbox ?? it.release?.raw ?? JSON.stringify(it.text ?? it.archive)).length;
       if (free < need * 3) return say(TEXT.noSpace);
     }
     go({ screen: "restoreConfirm", plan, header: r.header });
@@ -952,7 +959,7 @@ export async function abandonUnfinished(env, say) {
     if (!snap.restoring) { env.reload(true); return; }
     running = true;
     if (app.session) app.session.committer.freeze();
-    const r = await abandonRestore(app.store, snap, { now: env.now() });
+    const r = await abandonRestore(app.store, snap, { now: env.now(), lockLost: () => !env.holdsLock() });
     running = false;
     if (!r.ok) { say("没做成，请刷新页面再试一次"); return; }
     env.reload(true);

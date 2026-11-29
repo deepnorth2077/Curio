@@ -1,13 +1,14 @@
 // 拿到写锁以后的「正在恢复」（竖切片 1 规格 6.3）：读存储 → 没有身份时建身份 → 重放收件表 → 建 committer →
 // 给本设备上没结束、也没被判为不一致的尝试各补一条 attempt.abandoned。不碰 DOM，不读发布包。
-import { createLog } from "../kernel/js/log.js";
+import { replayInbox } from "../kernel/js/log.js";
 import { projectMastery, groupAttempts } from "../kernel/js/mastery.js";
-import { createCommitter } from "./commit.js";
+import { createCommitter, sweepErased } from "./commit.js";
 import { projectNavigator } from "../kernel/js/navigator.js";
 
 /**
  * @typedef {{learner_id: string, device_id: string}} Identity
- * @typedef {{learner: () => string, device: () => string, event: () => string, attempt?: () => string, caregiver?: () => string}} Ids
+ * @typedef {{learner: () => string, device: () => string, event: () => string, attempt?: () => string,
+ *            caregiver?: () => string, question?: () => string, text?: () => string}} Ids
  */
 
 /**
@@ -28,20 +29,21 @@ export class LockLostError extends Error {
  * （已经交给存储、正在进行的那一个事务除外）。
  * @param {{ids: Ids, now: () => string}} deps
  * @param {() => boolean} isLost
- * @returns {{ids: Ids, now: () => string}}
+ * @returns {{ids: Ids, now: () => string, checkWrite: () => void}}
  */
 export function guardDeps({ ids, now }, isLost) {
-  const g = (fn) => (...a) => { if (isLost()) throw new LockLostError(); return fn(...a); };
+  const checkWrite = () => { if (isLost()) throw new LockLostError(); };
+  const g = (fn) => (...a) => { checkWrite(); return fn(...a); };
   /** @type {any} */
   const gi = {};
   for (const [k, fn] of Object.entries(ids)) gi[k] = g(fn);
-  return { ids: gi, now: g(now) };
+  return { ids: gi, now: g(now), checkWrite };
 }
 
 /**
  * 组装一条本机事件的原始文字。只调用一次 JSON.stringify，重试时用同一条文字。
  * @param {{event_id: string, identity: Identity, device_seq: number, occurred_at: string, actor: {type: string, id: string},
- *          verb: string, attempt_id: string, content: object, payload: object}} f
+ *          verb: string, attempt_id?: string, content?: object, payload: object}} f
  * @returns {string}
  */
 export function assemble(f) {
@@ -143,16 +145,18 @@ export async function caregiverId(store, newId) {
  * @param {{store: any, identity: Identity, committer: ReturnType<typeof createCommitter>}} s
  * @param {{ids: Ids, now: () => string}} deps
  * @param {{verb: string, payload: object}} what
- * @returns {Promise<{raw: string, result: "accepted"|"duplicate"}>}
+ * @returns {Promise<{raw: string, result: "accepted"|"duplicate"|"erased"}>}
  */
 export async function submitCaregiver(s, { ids, now }, { verb, payload }) {
   if (!ids.caregiver) throw new Error("没有生成家长 ID 的函数");
   const caregiver_id = await caregiverId(s.store, ids.caregiver);
   const event_id = ids.event();
-  const raw = assembleCaregiver({
-    event_id, identity: s.identity, device_seq: s.committer.nextSeq, occurred_at: now(), caregiver_id, verb, payload,
-  });
-  const result = await s.committer.submit(raw, localReceipt(event_id, now()));
+  const occurred_at = now();
+  let raw;
+  const result = await s.committer.submit((device_seq) => {
+    raw = assembleCaregiver({ event_id, identity: s.identity, device_seq, occurred_at, caregiver_id, verb, payload });
+    return raw;
+  }, localReceipt(event_id, now()));
   return { raw, result };
 }
 
@@ -178,10 +182,10 @@ export function unfinishedAttempts(events, device_id) {
 /**
  * 外壳拿到写锁以后调用。全部补写存好以后才 resolve。
  * @param {import("./commit.js").Store} store
- * @param {{ids: Ids, now: () => string}} deps
- * @returns {Promise<{identity: Identity, log: ReturnType<typeof createLog>, committer: ReturnType<typeof createCommitter>, abandoned: string[]}>}
+ * @param {{ids: Ids, now: () => string, checkWrite?: () => void}} deps
+ * @returns {Promise<{store: any, identity: Identity, log: ReturnType<typeof replayInbox>, committer: ReturnType<typeof createCommitter>, abandoned: string[]}>}
  */
-export async function openSession(store, { ids, now }) {
+export async function openSession(store, { ids, now, checkWrite = () => {} }) {
   const data = await store.loadAll();
   let identity = data.identity;
   let nextSeq = data.nextSeq;
@@ -191,8 +195,8 @@ export async function openSession(store, { ids, now }) {
     nextSeq = 1;
   }
   if (typeof nextSeq !== "number") throw new Error("存储里没有下一个序号");
-  const log = createLog();
-  for (const raw of data.inbox) log.ingest(raw);
+  const log = replayInbox(data.inbox);
+  await sweepErased(store, log.events(), identity.learner_id, checkWrite);
   const committer = createCommitter(store, log, { nextSeq });
   /** @type {string[]} */
   const abandoned = [];
@@ -214,5 +218,5 @@ export async function openSession(store, { ids, now }) {
     await committer.submit(raw, localReceipt(event_id, now()));
     abandoned.push(event_id);
   }
-  return { identity, log, committer, abandoned };
+  return { store, identity, log, committer, abandoned };
 }

@@ -10,8 +10,8 @@
 
 把解密、解压以后的明文清单（JSON Lines）原样写到标准输出；读不了时在标准错误里写结论代码和给家长的话，退出码 1。
 
-除了 plan_restore 用到的事件日志（要 jsonschema 和仓库里的 schemas/event.schema.json，用到时才导入），
-其余函数都不依赖仓库里的别的文件。
+读取 /1 和 /2 文件只需要 cryptography。恢复计划和 /2 的参考编码器重放事件时，
+还要 jsonschema 和仓库里的 schemas/event.schema.json，用到时才导入。
 """
 import base64
 import hashlib
@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 FORMAT = "curio-backup/1"
 MANIFEST = "backup-manifest/1"
+MANIFEST_V2 = "backup-manifest/2"
 EXPORT = "curio-export/1"
 WRITE_ITERATIONS = 600000
 WRITE_CHUNK_SIZE = 1048576
@@ -54,6 +55,7 @@ ULID = "[0-7][0-9A-HJKMNP-TV-Z]{25}"
 RE_LRN = re.compile(f"lrn_{ULID}")
 RE_DEV = re.compile(f"dev_{ULID}")
 RE_EVT = re.compile(f"evt_{ULID}")
+RE_TXT = re.compile(f"txt_{ULID}")
 RE_IMP = re.compile(f"imp_{ULID}")
 RE_SYN = re.compile(f"syn_{ULID}")
 RE_TS = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z")
@@ -63,6 +65,8 @@ RE_HEX64 = re.compile(r"[0-9a-f]{64}")
 
 HEADER_KEYS = ["format", "created_at", "kdf", "iterations", "salt", "key_check", "cipher", "nonce_prefix", "chunk_size", "compression"]
 COUNT_KEYS = ["inbox", "receipt", "import", "archive", "release"]
+V2_COUNT_KEYS = [*COUNT_KEYS, "text"]
+TEXT_KEYS = ["schema", "text_id", "learner_id", "created_at", "text"]
 MANIFEST_KEYS = ["schema", "created_at", "learner_id", "device_id", "app_commit", "counts"]
 RECEIPT_KEYS = ["event_id", "recorded_at", "source", "batch_id", "clock_skew_ms"]
 IMPORT_KEYS = ["schema", "batch_id", "imported_at", "source", "partial", "file_created_at", "file_device_id", "file_salt",
@@ -447,7 +451,7 @@ def _release_id(raw):
 
 
 def write_manifest_doc(snapshot, *, created_at, app_commit):
-    """第 4 节：snapshot（store.snapshot() 的形状）→ 明文文档字节。"""
+    """参考编码器也用于重现历史向量。旧快照按 /1 重现，含 texts 仓库的快照写 /2。"""
     ident = snapshot["identity"]
     receipts = sorted(snapshot["receipts"], key=lambda r: r["event_id"])
     imports = sorted(snapshot["imports"], key=lambda r: r["batch_id"])
@@ -455,7 +459,13 @@ def write_manifest_doc(snapshot, *, created_at, app_commit):
     archive = snapshot["archive"]
     counts = {"inbox": len(snapshot["inbox"]), "receipt": len(receipts), "import": len(imports),
               "archive": len(archive), "release": len(releases)}
-    out = [line({"schema": MANIFEST, "created_at": created_at, "learner_id": ident["learner_id"],
+    schema, texts = MANIFEST, []
+    if "texts" in snapshot:
+        schema = MANIFEST_V2
+        erased = erased_text_ids(log_of(snapshot["inbox"]).events, ident["learner_id"])
+        texts = sorted((v for v in snapshot["texts"] if v["text_id"] not in erased), key=lambda v: v["text_id"])
+        counts["text"] = len(texts)
+    out = [line({"schema": schema, "created_at": created_at, "learner_id": ident["learner_id"],
                  "device_id": ident["device_id"], "app_commit": app_commit, "counts": counts})]
     out += [line({"t": "inbox", "raw": r}) for r in snapshot["inbox"]]
     out += [line({"t": "receipt", "v": ordered(r, RECEIPT_KEYS)}) for r in receipts]
@@ -463,18 +473,25 @@ def write_manifest_doc(snapshot, *, created_at, app_commit):
     out += [line({"t": "archive", "v": {"kind": a["kind"], "v": ordered(a["v"], RECEIPT_KEYS if a["kind"] == "receipt" else IMPORT_KEYS)}})
             for a in archive]
     out += [line({"t": "release", "raw": r["raw"]}) for r in releases]
+    out += [line({"t": "text", "v": ordered(v, TEXT_KEYS)}) for v in texts]
     body = b"".join(out)
     return body + line({"t": "end", "lines": 1 + sum(counts.values()), "sha256": sha256_hex(body)})
 
 
 def manifest_version_says_update(doc_text):
-    """3.8 第 10 步（本参考实现的读法，见交付说明的歧义 3）：第一行解析成 JSON 对象，而且 schema 不是 backup-manifest/1。"""
+    """3.8 第 10 步：第一行解析成 JSON 对象，但清单版本尚不认识。"""
     first = doc_text.split("\n", 1)[0]
     try:
         m = loads(first)
     except ValueError:
         return False
-    return isinstance(m, dict) and m.get("schema") != MANIFEST
+    return isinstance(m, dict) and m.get("schema") not in (MANIFEST, MANIFEST_V2)
+
+
+def _text_ok(v, learner):
+    return (isinstance(v, dict) and v.keys() == set(TEXT_KEYS) and v["schema"] == "private-text/1"
+            and full(RE_TXT, v["text_id"]) and v["learner_id"] == learner and full(RE_TS, v["created_at"])
+            and isinstance(v["text"], str) and 1 <= len(v["text"]) <= 500)
 
 
 def read_manifest_doc(doc, header):
@@ -504,12 +521,13 @@ def _read_doc(doc, header):
             raise Fail("corrupt")
         objs.append(o)
     m = objs[0]
-    if set(m) != set(MANIFEST_KEYS) or m["schema"] != MANIFEST or m["created_at"] != header["created_at"]:
+    if set(m) != set(MANIFEST_KEYS) or m["created_at"] != header["created_at"]:
         raise Fail("corrupt")
     if not full(RE_LRN, m["learner_id"]) or not full(RE_DEV, m["device_id"]) or not full(RE_COMMIT, m["app_commit"]):
         raise Fail("corrupt")
     c = m["counts"]
-    if not isinstance(c, dict) or set(c) != set(COUNT_KEYS) or not all(is_nonneg_int(c[k]) for k in COUNT_KEYS):
+    parts = V2_COUNT_KEYS if m["schema"] == MANIFEST_V2 else COUNT_KEYS
+    if not isinstance(c, dict) or set(c) != set(parts) or not all(is_nonneg_int(c[k]) for k in parts):
         raise Fail("corrupt")
     if len(objs) < 2:
         raise Fail("corrupt")
@@ -517,13 +535,13 @@ def _read_doc(doc, header):
     if end.get("t") != "end" or set(end) != {"t", "lines", "sha256"}:
         raise Fail("corrupt")
     records = objs[1:-1]
-    part = {"inbox": [], "receipt": [], "import": [], "archive": [], "release": []}
+    part = {k: [] for k in parts}
     rank = -1
     for o in records:
         t = o.get("t")
-        if t not in part:
+        if not isinstance(t, str) or t not in part:
             raise Fail("corrupt")  # 包括第二个 end（end 后面还有东西）
-        r = COUNT_KEYS.index(t)
+        r = parts.index(t)
         if r < rank:
             raise Fail("corrupt")
         rank = r
@@ -539,24 +557,28 @@ def _read_doc(doc, header):
                 raise Fail("corrupt")
             if t == "import" and not _import_ok(v):
                 raise Fail("corrupt")
+            if t == "text":
+                if not _text_ok(v, m["learner_id"]) or (part[t] and v["text_id"] <= part[t][-1]["text_id"]):
+                    raise Fail("corrupt")
             if t == "archive":
                 if not isinstance(v, dict) or set(v) != {"kind", "v"} or v["kind"] not in ("receipt", "import"):
                     raise Fail("corrupt")
                 if not (_receipt_ok if v["kind"] == "receipt" else _import_ok)(v["v"]):
                     raise Fail("corrupt")
             part[t].append(v)
-    for k in COUNT_KEYS:
+    for k in parts:
         if len(part[k]) != c[k]:
             raise Fail("corrupt")
     ids = [_release_id(r) for r in part["release"]]
     if any(i is None for i in ids) or any(a >= b for a, b in zip(ids, ids[1:])):
         raise Fail("corrupt")
-    if not is_int(end["lines"]) or end["lines"] != 1 + sum(c[k] for k in COUNT_KEYS):
+    if not is_int(end["lines"]) or end["lines"] != len(objs) - 1:
         raise Fail("corrupt")
     body = b"".join(r + b"\n" for r in raws[:-1])
     if not full(RE_HEX64, end["sha256"]) or end["sha256"] != sha256_hex(body):
         raise Fail("corrupt")
-    return {"ok": True, "manifest": m, **part}
+    texts = part.pop("text", [])
+    return {"ok": True, "manifest": m, **part, "texts": texts}
 
 
 def read_backup(file, key_input, max_plain=DEFAULT_MAX_PLAIN):
@@ -570,7 +592,7 @@ def read_backup(file, key_input, max_plain=DEFAULT_MAX_PLAIN):
     r = read_manifest_doc(d["doc"], d["header"])
     if not r["ok"]:
         return r
-    return {"ok": True, "header": d["header"], "backup": {k2: r[k2] for k2 in ("manifest", *COUNT_KEYS)}}
+    return {"ok": True, "header": d["header"], "backup": {k: v for k, v in r.items() if k != "ok"}}
 
 
 def build_backup(snapshot, *, digits, now, random, app_commit, compression, iterations=WRITE_ITERATIONS,
@@ -613,7 +635,7 @@ def build_export(accepted_raws, *, exported_at, learner_id):
 # navigator.chosen（docs/specs/navigators.md 第 3 节）：范围、actor 类型和 payload 由 schema 查；schema 表达不了的两条
 # （actor.id 等于 learner_id；navigator_id 整串匹配，挡住「$」前的换行）在 Log._judge 里另查。
 SLICE_VERBS = ("attempt.started", "sim.observed", "item.answered", "hint.used", "answer.revealed", "attempt.completed", "attempt.abandoned",
-               "profile.set", "navigator.chosen")
+               "profile.set", "navigator.chosen", "question.asked", "question.answered", "question.erased", "text.erased")
 _VALIDATOR = None
 
 
@@ -742,7 +764,16 @@ def not_yet_known(raw):
 
 
 def _clean(ex):
-    return not ex["inbox"] and not ex["receipts"] and not ex["imports"] and not ex["archive"] and not ex["restoring"]
+    return not any(ex.get(k) for k in ("inbox", "receipts", "imports", "archive", "texts", "restoring"))
+
+
+def erased_text_ids(events, learner):
+    mine = [e for e in events if e["learner_id"] == learner]
+    questions = {e["payload"]["question_id"] for e in mine if e["verb"] == "question.erased"}
+    ids = {e["payload"]["text_id"] for e in mine if e["verb"] == "text.erased"}
+    ids.update(e["payload"]["text_id"] for e in mine if e["verb"] in ("question.asked", "question.answered")
+               and e["payload"]["question_id"] in questions)
+    return ids
 
 
 def same_file(marker, header, manifest):
@@ -792,7 +823,15 @@ def plan_restore(existing, backup_in, *, batch_id, now, input_key):
     seen = set(existing["inbox"])
     me = ident["device_id"]
     n = dict.fromkeys(IMPORT_COUNTS, 0)
-    items, accepted_ids = [], []
+    local_texts = {v["text_id"]: v for v in existing.get("texts", [])}
+    missing, text_refs = {}, {}
+    for v in backup.get("texts", []):
+        tid = v["text_id"]
+        if tid not in local_texts:
+            missing[tid] = v
+        elif not same(local_texts[tid], v):
+            return {"ok": False, "reason": "text_conflict"}
+    event_items, accepted_ids = [], []
     # 3. 收件
     for raw in backup["inbox"]:
         res, why = log.check(raw)
@@ -802,7 +841,9 @@ def plan_restore(existing, backup_in, *, batch_id, now, input_key):
             item = {"inbox": raw, "receipt": {"event_id": e["event_id"], "recorded_at": now, "source": "import", "batch_id": batch_id}}
             if e["device_id"] == me:
                 item["own_seq"] = int(e["device_seq"])
-            items.append(item)
+            event_items.append(item)
+            if e["verb"] in ("question.asked", "question.answered"):
+                text_refs[e["event_id"]] = e["payload"]["text_id"]
             accepted_ids.append(e["event_id"])
             n["accepted"] += 1
         elif res == "duplicate":
@@ -812,12 +853,21 @@ def plan_restore(existing, backup_in, *, batch_id, now, input_key):
                 n["quarantined_skipped"] += 1
                 continue
             log.ingest(raw)
-            items.append({"inbox": raw})
+            event_items.append({"inbox": raw})
             seen.add(raw)
             if why == "invalid" and not_yet_known(raw):
                 n["not_yet_known"] += 1
             else:
                 n["quarantined_new"] += 1
+    for tid in erased_text_ids(log.events, identity["learner_id"]):
+        missing.pop(tid, None)
+    items = []
+    for item in event_items:
+        items.append(item)
+        tid = text_refs.get(item.get("receipt", {}).get("event_id"))
+        if tid in missing:
+            items.append({"text": missing.pop(tid)})
+    items.extend({"text": v} for v in missing.values())
     # 4. 带过来的
     keys = {ckey("receipt", r) for r in existing["receipts"]} | {ckey("import", r) for r in existing["imports"]}
     keys |= {ckey(a["kind"], a["v"]) for a in existing["archive"]}
@@ -873,10 +923,15 @@ def apply_plan(existing, plan):
                     s["receipts"] = [r for r in s["receipts"] if r["event_id"] != it["receipt"]["event_id"]] + [it["receipt"]]
             elif "archive" in it:
                 s["archive"].append(it["archive"])
+            elif "text" in it:
+                s.setdefault("texts", []).append(it["text"])
             else:
                 if all(r["release_id"] != it["release"]["release_id"] for r in s["releases"]):
                     s["releases"].append(it["release"])
         s["nextSeq"] = max(s["nextSeq"], b["ownSeqMax"] + 1)
+        if s.get("texts"):
+            erased = erased_text_ids(log_of(s["inbox"]).events, s["identity"]["learner_id"])
+            s["texts"] = sorted((v for v in s["texts"] if v["text_id"] not in erased), key=lambda v: v["text_id"])
     s["imports"] = [r for r in s["imports"] if r["batch_id"] != plan["record"]["batch_id"]] + [plan["record"]]
     s["restoring"] = None
     return s

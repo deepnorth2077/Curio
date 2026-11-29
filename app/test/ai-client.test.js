@@ -246,7 +246,7 @@ test("同一入口只有一个在途请求，前一个完成后可以再问", as
   f.setTime(time + 765);
   respond(Response.json(good));
   assert.deepEqual(await first, { ok: true, answer: "好！", ms: 765 });
-  assert.deepEqual(await second, await first);
+  assert.deepEqual(await second, { ok: false, error: "busy" });
   assert.equal(f.count(), 1);
   const next = ai.ask("tutor.ask", { question: "下一问", settings: direct });
   assert.equal(f.sent.length, 2);

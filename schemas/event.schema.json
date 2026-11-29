@@ -39,6 +39,7 @@
         "reflection.written",
         "question.asked",
         "question.answered",
+        "question.erased",
         "repair.opened",
         "repair.linked",
         "repair.practiced",
@@ -267,8 +268,9 @@
     {
       "if": { "properties": { "verb": { "const": "question.asked" } } },
       "then": {
-        "if": { "required": ["attempt_id"] },
-        "then": { "required": ["content"] },
+        "not": { "required": ["attempt_id"] },
+        "if": { "required": ["content"] },
+        "then": { "properties": { "payload": { "not": { "required": ["node_id"] } } } },
         "properties": {
           "actor": { "properties": { "type": { "const": "learner" } } },
           "payload": {
@@ -278,7 +280,7 @@
             "properties": {
               "question_id": { "$ref": "#/$defs/qId" },
               "text_id": { "$ref": "#/$defs/txtId" },
-              "attachment_id": { "$ref": "#/$defs/blobId" }
+              "node_id": { "$ref": "#/$defs/nodeId" }
             }
           }
         }
@@ -288,15 +290,42 @@
       "if": { "properties": { "verb": { "const": "question.answered" } } },
       "then": {
         "not": { "anyOf": [{ "required": ["attempt_id"] }, { "required": ["content"] }] },
+        "if": { "properties": { "actor": { "properties": { "type": { "const": "system" } } } } },
+        "then": {
+          "properties": {
+            "actor": { "properties": { "id": { "const": "sys:navigator" } } },
+            "payload": { "required": ["model"] }
+          }
+        },
+        "else": { "properties": { "payload": { "not": { "required": ["model"] } } } },
         "properties": {
-          "actor": { "properties": { "type": { "enum": ["learner", "caregiver"] } } },
+          "actor": { "properties": { "type": { "enum": ["system", "caregiver"] } } },
           "payload": {
             "type": "object",
             "additionalProperties": false,
             "required": ["question_id", "text_id"],
             "properties": {
               "question_id": { "$ref": "#/$defs/qId" },
-              "text_id": { "$ref": "#/$defs/txtId" }
+              "text_id": { "$ref": "#/$defs/txtId" },
+              "model": { "type": "string", "minLength": 1, "maxLength": 128 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "verb": { "const": "question.erased" } } },
+      "then": {
+        "not": { "anyOf": [{ "required": ["attempt_id"] }, { "required": ["content"] }] },
+        "properties": {
+          "actor": { "properties": { "type": { "const": "caregiver" } } },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question_id", "reason"],
+            "properties": {
+              "question_id": { "$ref": "#/$defs/qId" },
+              "reason": { "enum": ["requested", "mistake", "other"] }
             }
           }
         }

@@ -13,7 +13,7 @@ const HTTP_ERRORS = new Map([
   [400, "bad_params"], [422, "bad_params"], [429, "rate_limited"],
 ]);
 
-function questionText(input) {
+export function questionText(input) {
   const text = typeof input === "string" ? input.trim() : "";
   return text && Array.from(text).length <= 200 ? text : null;
 }
@@ -124,7 +124,7 @@ export function createAi(deps = {}) {
   function run(entry, input) {
     const question = questionText(input?.question);
     if (!question) return Promise.resolve({ ok: false, error: "bad_request" });
-    if (pending.has(entry)) return pending.get(entry);
+    if (pending.has(entry)) return entry === "connection" ? pending.get(entry) : Promise.resolve({ ok: false, error: "busy" });
     const { context, history, onMessages } = input;
     const age_band = input.age_band ?? deps.getAgeBand?.();
     const messages = buildMessages({ question, context, history, age_band });
@@ -146,6 +146,7 @@ export function createAi(deps = {}) {
 }
 
 const PARENT_MESSAGES = {
+  busy: "上一个问题还在等回答，请稍等。",
   bad_request: "问题要在 1 到 200 个字之间。",
   too_large: "这次要发的内容太长。",
   not_set: "还没设置 AI 领航员。",
@@ -194,6 +195,7 @@ export function parentErrorMessage(result, settings, now = Date.now(), receivedC
 export function childErrorMessage(result) {
   if (result.code === "misconfigured") return "AI 暂时用不了，请家长看看。";
   switch (result.error) {
+    case "busy": return PARENT_MESSAGES.busy;
     case "daily_cap": return "今天的问题问完啦，明天再来。";
     case "monthly_cap": return "这个月的问题问完啦，请家长看看。";
     case "bad_request":

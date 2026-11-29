@@ -82,3 +82,10 @@ export function createLog() {
     quarantined() { return quarantine.map((q) => ({ ...q })); },
   };
 }
+
+/** 按存储中的到达顺序重放；隔离和重复的原文都不能成为投影的依据。 */
+export function replayInbox(inbox) {
+  const log = createLog();
+  for (const raw of inbox) log.ingest(raw);
+  return log;
+}

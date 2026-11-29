@@ -277,6 +277,8 @@ const ids = {
   event: () => "evt_" + ulid(Date.now(), rand10()),
   attempt: () => "att_" + ulid(Date.now(), rand10()),
   caregiver: () => "cg_" + ulid(Date.now(), rand10()),
+  question: () => "q_" + ulid(Date.now(), rand10()),
+  text: () => "txt_" + ulid(Date.now(), rand10()),
 };
 const now = () => new Date().toISOString();
 /** 洗牌（活动的 shuffle 为真时）。 */
