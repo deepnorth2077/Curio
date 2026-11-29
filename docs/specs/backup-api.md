@@ -8,7 +8,7 @@
 
 ```js
 export const FORMAT = "curio-backup/1";
-export const MANIFEST = "backup-manifest/1";
+export const MANIFEST = "backup-manifest/2"; // 6b-1 起只写 /2，/1 和 /2 都读；readBackup 的结果多 texts（/1 为 []）。见 questions.md 第 8 节
 export const WRITE_ITERATIONS = 600000;
 export const WRITE_CHUNK_SIZE = 1048576;
 
