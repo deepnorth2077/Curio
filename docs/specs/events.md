@@ -148,6 +148,7 @@ payload 里以 `_text_id` 结尾或叫 `text_id` 的字段，值是 `txt_<ULID>`
 | --- | --- | --- | --- |
 | `import.voided` | 无 | caregiver | `{batch_id, reason: wrong_learner \| duplicate \| bad_data \| other}`；作废一整批导入 |
 | `attachment.erased` | 无 | caregiver | `{attachment_id, reason: requested \| mistake \| other}`；附件的密钥已销毁 |
+| `question.erased` | 无 | caregiver | `{question_id, reason: requested \| mistake \| other}`（2026-11-29，`docs/specs/questions.md` 第 2、7 节）：删整个问题，它的所有问法和回答的文字都算被删 |
 | `text.erased` | 无 | learner、caregiver | `{text_id, reason: requested \| mistake \| other \| orphan \| lost}`；删除一段私人文字（第 4 节）。`orphan`：没有事件引用的文字；`lost`：文字已经永久找不回来（例如设备丢失） |
 | `profile.set` | 无 | caregiver | `{rev, entry_year, textbooks}`；舰长资料的完整一份，不是增量。`rev` 正整数；`entry_year` 整数 2010～2040；`textbooks` 必填对象，可以是 `{}`，键只能是 `math`（值 `renjiao`）、`science`（值 `jiaoke`）。详见 `docs/specs/profile.md` 第 1 节 |
 | `navigator.chosen` | 无 | learner | `{rev, navigator_id}`；舰长选了哪位领航员。`rev` 正整数，保存时取当前生效的 `rev` 加 1，第一次是 1；`actor.id` 必须等于 `learner_id`；`navigator_id` 是 `nav.` 加小写字母、数字、连字符，总长不超过 40，**不**校验它在不在发布包里。详见 `docs/specs/navigators.md` 第 3 节 |
