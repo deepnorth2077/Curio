@@ -41,6 +41,28 @@ export function guardDeps({ ids, now }, isLost) {
 }
 
 /**
+ * 「组装一次，重试用同一条」的提交来源（slice-1 规格 §184，#278 补）：交给提交器的函数，排到时才拿序号组装。
+ * 组装以后记住这条原文，「再试」交同一个函数还是拿到它；只有一种情况重新组装：上一次没存进去（日志里没有这个 event_id），
+ * 而它等待重试期间别的事件先存下、序号已经过时。这时用同一个 event_id、新的序号再组装一次，不会产生重复记录；
+ * 已经存进去的，照旧交出原来那条，提交器按「重复」处理。
+ * @param {(device_seq: number) => string} build 按序号组装原文（event_id 等都在 build 里固定好）
+ * @param {string} eventId
+ * @param {{events: () => {event_id: string}[]}} log 已接收的日志
+ * @returns {((device_seq: number) => string) & {raw: () => string|null}}
+ */
+export function stableSource(build, eventId, log) {
+  let raw = /** @type {string|null} */ (null), seq = /** @type {number|null} */ (null);
+  const source = /** @type {any} */ ((device_seq) => {
+    if (raw !== null && (device_seq === seq || log.events().some((e) => e.event_id === eventId))) return raw;
+    seq = device_seq;
+    raw = build(device_seq);
+    return raw;
+  });
+  source.raw = () => raw;
+  return source;
+}
+
+/**
  * 组装一条本机事件的原始文字。只调用一次 JSON.stringify，重试时用同一条文字。
  * @param {{event_id: string, identity: Identity, device_seq: number, occurred_at: string, actor: {type: string, id: string},
  *          verb: string, attempt_id?: string, content?: object, payload: object}} f
@@ -103,7 +125,7 @@ export function assembleLearner(f) {
 }
 
 /**
- * 写一条「范围：无」的孩子事件：组装（device_seq 取 committer.nextSeq）→ 交给 committer（同一套摄入校验和串行写入）。
+ * 写一条「范围：无」的孩子事件：组装（device_seq 等提交器排到时才取）→ 交给 committer（同一套摄入校验和串行写入）。
  * @param {{identity: Identity, committer: ReturnType<typeof createCommitter>}} s
  * @param {{ids: Ids, now: () => string}} deps
  * @param {{verb: string, payload: object}} what
@@ -111,8 +133,13 @@ export function assembleLearner(f) {
  */
 export async function submitLearner(s, { ids, now }, { verb, payload }) {
   const event_id = ids.event();
-  const raw = assembleLearner({ event_id, identity: s.identity, device_seq: s.committer.nextSeq, occurred_at: now(), verb, payload });
-  const result = await s.committer.submit(raw, localReceipt(event_id, now()));
+  const occurred_at = now();
+  let raw;
+  // device_seq 等提交器排到时才取（#277）：等回答的提问可能正排在前面
+  const result = await s.committer.submit((device_seq) => {
+    raw = assembleLearner({ event_id, identity: s.identity, device_seq, occurred_at, verb, payload });
+    return raw;
+  }, localReceipt(event_id, now()));
   return { raw, result };
 }
 

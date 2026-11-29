@@ -37,6 +37,14 @@ class Elsewhere(unittest.TestCase):
     @unittest.skip("和必须跑的模块无关")
     def test_x(self): pass
 '''
+SUBTEST_SKIPPED = '''
+import unittest
+class Browser(unittest.TestCase):
+    def test_a(self): pass
+    def test_b(self):
+        with self.subTest(step=1):
+            self.skipTest("子测试跳过")
+'''
 FAILING = '''
 import unittest
 class Browser(unittest.TestCase):
@@ -72,6 +80,11 @@ class Guard(unittest.TestCase):
 
     def test_missing_file_does_not_require_pass(self):
         self.assertEqual(run({"test_other.py": OTHER_MODULE_SKIP})[0], 0)
+
+    def test_skipped_subtest_is_caught(self):
+        code, err = run({"test_store.py": SUBTEST_SKIPPED})
+        self.assertEqual(code, 2)
+        self.assertIn("被跳过了（子测试跳过）", err)
 
     def test_test_failure_wins(self):
         self.assertEqual(run({"test_store.py": FAILING})[0], 1)

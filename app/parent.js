@@ -7,6 +7,7 @@ import { replayInbox } from "../kernel/js/log.js";
 import { sweepErased } from "./commit.js";
 import { projectProfile, schoolYear, grade, currentGradeOf } from "../kernel/js/profile.js";
 import { submitCaregiver } from "./session.js";
+import { recordsHtml, readQuestions } from "./ask.js";
 import { buildContext } from "./ai-navigator.js";
 import { createAi, parentErrorMessage } from "./ai-client.js";
 import { defaultStore, readStore, saveStore, activeSettings, findConfig, withConfig, setActive, renameConfig, addConfig,
@@ -170,9 +171,16 @@ let aiRequestPending = false;
 /** 正在恢复（写事务进行中）：不让别的按钮插进来 */
 let running = false;
 
+/** 问答记录里点了「删除」、还没确认的那一条 */
+let confirmingQa = /** @type {string|null} */ (null);
+/** 正显示着的问答记录（外壳在回答到达、别的窗口改了以后调用 refreshRecords 重画它） */
+let records = /** @type {null|{env: any, el: HTMLElement, my: number}} */ (null);
+export function refreshRecords() { if (records && records.my === token && records.el.isConnected) renderRecords(records.env, records.el, records.my); }
+
 /** 离开家长页即丢弃本次试问，并让尚未完成的渲染和回复失效。 */
 export function leaveParent() {
   token++;
+  confirmingQa = null;
   aiCard?.dispose();
   aiCard = null;
 }
@@ -222,7 +230,8 @@ export async function renderParent(env) {
     try { restored = JSON.parse(safeStorage("session")?.getItem(RESTORED_NOTE) || "null"); safeStorage("session")?.removeItem(RESTORED_NOTE); } catch { restored = null; }
     pv.snap = snap;
     const profileCard = profileCardHtml(env, clean);
-    const aiMount = '<div data-p="aiMount"></div>';
+    // 「AI 领航员」卡片和它下面的「问答记录」（questions.md 第 7 节）
+    const aiMount = '<div data-p="aiMount"></div><div data-p="qaMount"></div>';
     const restoreForm = `<form class="p-form" data-p="restoreForm" autocomplete="off">
         <label class="p-label" for="rf">1. 选备份文件（名字像 curio-backup-….curio）</label>
         <input id="rf" name="file" type="file" class="p-file">
@@ -334,6 +343,8 @@ export async function renderParent(env) {
     mount.replaceWith(aiCard.card);
     aiCard.refresh();
   }
+  const qa = main.querySelector('[data-p="qaMount"]');
+  if (qa) renderRecords(env, /** @type {HTMLElement} */ (qa), my);
   const sel = pv.screen === "confirm" ? "#ck" : pv.screen === "home" && pv.profileConfirm ? '[data-p="profileYes"]' : pv.screen === "home" && pv.profileFocus ? "#profileCard" : "h1";
   const focus = /** @type {HTMLElement|null} */ (main.querySelector(sel) || main.querySelector("h1"));
   if (focus) { if (focus.tagName !== "BUTTON" && focus.tagName !== "INPUT") focus.setAttribute("tabindex", "-1"); focus.focus({ preventScroll: true }); }
@@ -342,12 +353,60 @@ export async function renderParent(env) {
   pv.profileFocus = false;
 }
 
+/**
+ * 问答记录（questions.md 第 7 节）：同信号站的列表，每条多一个「删除」。确认以后用家长身份提交一条 question.erased，
+ * 同一个事务里删掉这个问题的全部文字（提交器按已接收的事件算删除范围）。列表每次从存储的快照重新读。
+ */
+async function renderRecords(env, el, my) {
+  const { app } = env;
+  let items = [];
+  try {
+    const snap = await app.store.snapshot();
+    items = snap.identity ? readQuestions(snap) : [];
+  } catch (e) { console.error(e); }
+  if (my !== token || !el.isConnected) return;
+  records = { env, el, my };
+  const enabled = env.holdsLock() && app.mode === "writable" && !!app.session;
+  const titleOf = (id) => app.pack?.nodes.find((n) => n.id === id)?.title || null;
+  const focusId = /** @type {HTMLElement|null} */ (document.activeElement)?.dataset?.del || /** @type {HTMLElement|null} */ (document.activeElement)?.dataset?.delyes || null;
+  el.innerHTML = recordsHtml({ items, titleOf, confirming: confirmingQa, enabled });
+  const again = () => renderRecords(env, el, my);
+  for (const b of el.querySelectorAll("[data-del]")) {
+    b.addEventListener("click", () => { confirmingQa = /** @type {HTMLElement} */ (b).dataset.del || null; again(); });
+  }
+  el.querySelector("[data-delno]")?.addEventListener("click", () => { confirmingQa = null; again(); });
+  const yes = /** @type {HTMLButtonElement|null} */ (el.querySelector("[data-delyes]"));
+  if (yes) {
+    if (focusId) yes.focus({ preventScroll: true });
+    yes.addEventListener("click", async () => {
+      const question_id = yes.dataset.delyes || "";
+      yes.disabled = true;
+      try {
+        await submitCaregiver(app.session, { ids: env.ids, now: env.now }, { verb: "question.erased", payload: { question_id, reason: "requested" } });
+        confirmingQa = null;
+        env.forgetQuestion?.(question_id); // 这个窗口里正在等它的回答：「正在等」的那一句马上消失
+        env.notifyQuestions?.();          // 别的窗口重新读，删掉的不留在它们的信号站里
+      } catch (e) {
+        console.error(e);
+        const msg = document.createElement("p");
+        msg.className = "p-msg";
+        msg.setAttribute("role", "alert");
+        msg.textContent = "没删掉，请刷新页面再试一次。";
+        yes.closest(".qa")?.append(msg);
+        return;
+      }
+      again();
+    });
+  }
+}
+
 /* 家长页的 AI 设置和试问台（ai.md 第 8 节）。这次访问的草稿和对话只随卡片存在。 */
 function createAiCard(env) {
   const { app, holdsLock } = env;
   const storage = safeStorage("local");
   const canWrite = () => holdsLock() && app.mode === "writable";
-  const ai = createAi({ storage, canWrite });
+  // 和孩子提问共用外壳的 AI 入口（#278 审查第 3 条）；单独测卡片时没有外壳，自己建一个
+  const ai = env.ai || createAi({ storage, canWrite });
   // 配置列表（ai.md 第 3、8 节）：store 是整份，正在用的那一份由 store.active 指出。
   let savedStore = readStore(storage);
   let store = savedStore || defaultStore();

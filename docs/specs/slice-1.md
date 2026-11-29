@@ -181,7 +181,7 @@ q.pending                              // 要写的事件意图 {id, verb, paylo
 
 - `startQuiz` 检查：`order` 必须正好是活动里全部 `item_id` 的一个排列（不多、不少、不重复）；1a 只支持选择题；活动里的数（`value`、`tolerance` 等）满足第 5 节的范围。不满足就抛错，外壳显示「这个挑战暂时不能玩」，**不写**任何事件。
 - 新状态的 `phase` 是 `starting`，`pending` 是 `attempt.started` 的意图（`payload: {mode}`）。
-- **意图不带时间**。`pending.payload` 里没有 `duration_ms`；外壳第一次把这个意图组装成原始文字时补上 `duration_ms`，以后重试都用那同一条原始文字。
+- **意图不带时间**。`pending.payload` 里没有 `duration_ms`；外壳第一次把这个意图组装成原始文字时补上 `duration_ms`，以后重试都用那同一条原始文字。（2026-11-29 #278 补：唯一的例外是上一次没存进去——日志里没有这个 `event_id`——而等待重试期间别的事件（比如迟到的领航员回答）先存下、这条原文的 `device_seq` 已经过时；这时用同一个 `event_id`、新的序号重新组装一次。已经存进去的照旧交出原来那条，提交器按「重复」处理。实现：`app/session.js` 的 `stableSource`。）
 - `pending.id` 是状态机给每个意图编的序号（1、2、3……）。`saved`、`failed` 都带着 `id`；和当前 `pending.id` 不一样的确认一律忽略（过期的回调不会推进新的意图）。
 
 | 动作 | 状态机做什么 |

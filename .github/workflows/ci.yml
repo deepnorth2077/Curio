@@ -30,9 +30,9 @@ jobs:
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
-          # 读 unittest 的结果对象核对：test_question_storage、test_walks 一条都不能跳过，QuestionStorage 至少要有通过的
-          python tools/unittest_guard.py --must-run test_question_storage --must-run test_walks \
-            --must-pass test_question_storage.QuestionStorage
+          # 读 unittest 的结果对象核对：真浏览器的存储测试、走查、问领航员的走查（#277）一条都不能跳过，至少要有通过的
+          python tools/unittest_guard.py --must-run test_question_storage --must-run test_walks --must-run test_ask_walk \
+            --must-pass test_question_storage.QuestionStorage --must-pass test_ask_walk.AskWalk
       - name: 检查这个 PR
         env:
           BASE_REF: ${{ github.base_ref }}
