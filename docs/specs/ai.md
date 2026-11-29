@@ -1,6 +1,6 @@
 # 规格：外壳的 AI 接口 · 一种问法，三种接法，带上下文（#266，主线第 6a 步）
 
-- 状态：提议，第 3 稿（2026-11-28 Claude 起草；2026-11-29 按 Codex 审阅 12 条修订，见 `docs/reviews/pr-268.md`；同日 Luka 定：第一次设置预先填好 DeepSeek，家长页说明压到两行）
+- 状态：提议，第 3 稿，2026-11-29 补拼接细节（2026-11-28 Claude 起草；2026-11-29 按 Codex 审阅 12 条修订，见 `docs/reviews/pr-268.md`；同日 Luka 定：第一次设置预先填好 DeepSeek，家长页说明压到两行）
 - 依据：ADR-012（本规格的决定）、ADR-010（云上中转，部分被 ADR-012 取代）、AGENTS.md 原则 3、5、`docs/specs/relay.md`（中转第一段）、`docs/specs/backup.md`（备份包含什么）、`docs/specs/profile.md`（年级）、`docs/activity-contract.md`（`note_question`）、`docs/constellations/life-manual.md`（领航员的说话方式）
 - 实现任务：
   - **6a-1 外壳**：`app/ai-navigator.js`（提示词和上下文）、`app/ai-client.js`（问法和出错）、`app/ai-settings.js`（设置和计数），家长页「AI 领航员」卡片（设置、连通测试、试问台）。
@@ -197,6 +197,15 @@ const r = await ai.ask("tutor.ask", { question, context, history });
 ```
 
 - 「在活动里」那半句只在 `where` 是 `"activity"` 时有；站数那一行只在有 `exploration` 且 `completed_stations` 不为空时有。
+
+**拼接的细节**（2026-11-29 写黄金向量时定下）：
+
+- 领航员说明最后一行后面不带换行；上下文段以一个空行开头，所以说明最后一行和上下文第一行之间是 `"\n\n"`。各行之间都是 `"\n"`，上下文段最后一行后面不带换行。
+- 第一行：在活动里是「舰长现在在「X」这颗星，在活动「Y」里。」，在星球页上是「舰长现在在「X」这颗星。」，句号都在最后。
+- 方括号里的值原样拼接，不加、不删标点（`lens` 自己带句号就带着，不再补）。
+- 站号用 `completed_stations` 里的原值，从小到大排序、去重，不加一。
+- 字段不存在和值为 `null` 一样处理（都算「没有」）。`node.id`、`exploration.id` 不出现在文字里。
+- 历史不足 3 轮就全带；某一轮的 `q` 或 `a` 不是非空字符串，整轮跳过，再取最后 3 轮。
 
 揭晓规则那一行二选一：
 
