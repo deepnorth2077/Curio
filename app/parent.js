@@ -485,11 +485,13 @@ function createAiCard(env) {
     limit.value = store.daily_calls;
     const masked = !!c.key && !typing[c.id] && !replacing[c.id];
     key.hidden = masked;
-    key.value = masked || replacing[c.id] ? (replacing[c.id] && c.key !== originalKey[c.id] ? c.key : "") : c.key;
+    key.value = masked || replacing[c.id] ? (replacing[c.id] && c.key !== originalKey[c.id]?.key ? c.key : "") : c.key;
     key.placeholder = replacing[c.id] ? "输入新的密钥；不输入就保留原来的" : "";
     get("aiMaskedKey").hidden = !masked;
     const saved = savedStore && findConfig(savedStore, c.id)?.key === c.key;
-    get("aiKeySuffix").textContent = masked ? `${saved ? "已保存" : "已填好（还没保存）"}，末 4 位 ${c.key.slice(-4)}` : "";
+    // 太短的密钥或口令，末 4 位就等于全部；这时只写「已保存」（Codex #272 第三轮第 4 条）。
+    const tail = c.key.length >= 12 ? `，末 4 位 ${c.key.slice(-4)}` : "";
+    get("aiKeySuffix").textContent = masked ? `${saved ? "已保存" : "已填好（还没保存）"}${tail}` : "";
     get("aiKeyLabel").textContent = c.kind === "relay" ? "家庭口令" : "密钥";
     get("aiAdd").disabled = get("aiCopy").disabled = store.configs.length >= MAX_CONFIGS;
     get("aiDelete").disabled = store.configs.length <= 1;
@@ -504,9 +506,13 @@ function createAiCard(env) {
     settingsStatus.textContent = "";
   }
   function touch(next) { store = next; dirty.add(store.active); onDetailsEdit(); }
+  // 一份配置的编辑状态（正在输入、正在更换、更换前的密钥）只属于这一份；删掉、新建时都清掉，
+  // 免得新的一份接上旧的一份的密钥（Codex #272 第三轮第 1 条）。
+  function forget(id) { delete typing[id]; delete replacing[id]; delete originalKey[id]; }
   function notice(text) { keyNotice.hidden = !text; keyNotice.textContent = text || ""; }
 
   configSel.onchange = () => {
+    commitUrl();
     if (configSel.value === store.active) return;
     clearChat();
     store = setActive(store, configSel.value);
@@ -515,8 +521,10 @@ function createAiCard(env) {
     drawFields();
   };
   get("aiAdd").onclick = () => {
+    commitUrl();
     const next = addConfig(store, newConfig(store.configs, get("aiTemplate").value));
     if (next === store) return;
+    forget(next.active);
     clearChat();
     touch(next);
     notice("");
@@ -524,47 +532,58 @@ function createAiCard(env) {
     nameIn.focus();
   };
   get("aiCopy").onclick = () => {
+    commitUrl();
     const next = copyConfig(store);
     if (next === store) return;
+    forget(next.active);
     clearChat();
     touch(next);
     notice("已复制。改个名字和模型名就行，密钥一起带过来了。");
     drawFields();
   };
   get("aiDelete").onclick = () => {
+    commitUrl();
     if (store.configs.length <= 1) return;
     clearChat();
     deleted.add(store.active);
     dirty.delete(store.active);
+    forget(store.active);
     store = deleteConfig(store);
     onDetailsEdit();
     notice("");
     drawFields();
   };
   nameIn.oninput = () => { touch(renameConfig(store, store.active, nameIn.value)); configSel.replaceChildren(...store.configs.map((x) => new Option(`${x.name} · ${x.model || "还没填模型"}`, x.id))); configSel.value = store.active; };
-  url.oninput = () => {
-    const before = store.active;
-    const r = editConfigAddress(store, before, url.value);
+  // 地址要等输完（离开输入框、按回车，或者点别的按钮）才算数：打到一半时不判断是不是另一家服务，
+  // 免得一个字一个字重打同一个地址时被另存出一份（Codex #272 第三轮第 3 条）。
+  let urlPending = false;
+  url.oninput = () => { urlPending = true; onDetailsEdit(); };
+  function commitUrl() {
+    if (!urlPending) return;
+    urlPending = false;
+    if (url.value === cur().base_url) return;
+    const r = editConfigAddress(store, store.active, url.value);
     if (r.blocked) {
       url.value = cur().base_url;
       notice(`已经存了 ${MAX_CONFIGS} 份配置。要换成别的服务，先删掉一份，或者新增。`);
       return;
     }
     clearChat();
+    if (r.forked) forget(r.store.active);
     touch(r.store);
     if (r.forked) {
-      const typed = url.value;
       notice(`这是另一家服务的地址，已另存成新的一份「${cur().name}」，原来那一份连同密钥都没动。请给这一份填密钥。`);
       drawFields();
-      url.value = typed;
     }
-  };
+  }
+  url.onchange = commitUrl;
   model.oninput = () => { touch(withConfig(store, store.active, { ...current(), model: model.value })); };
   limit.oninput = () => { dailyDirty = true; store = { ...store, daily_calls: limit.valueAsNumber }; onDetailsEdit(); };
   get("aiReplace").onclick = () => {
+    commitUrl();
     const c = cur();
     replacing[c.id] = true;
-    originalKey[c.id] = c.key;
+    originalKey[c.id] = { key: c.key, origin: c.key_origin };
     onDetailsEdit();
     drawFields();
     key.focus();
@@ -573,7 +592,10 @@ function createAiCard(env) {
     const c = cur();
     if (replacing[c.id]) {
       // 删光了就还用原来那把；输入了才换。
-      touch(withConfig(store, c.id, editKey(current(), key.value || originalKey[c.id])));
+      // 原来那把只在地址来源没变时才能拿回来。
+      const orig = originalKey[c.id];
+      const back = orig && orig.origin === c.key_origin ? orig.key : "";
+      touch(withConfig(store, c.id, editKey(current(), key.value || back)));
       return;
     }
     typing[c.id] = true;
@@ -583,9 +605,11 @@ function createAiCard(env) {
   get("aiSettings").onsubmit = (e) => {
     e.preventDefault();
     if (!canWrite()) return;
+    commitUrl();
     // 以存储里最新的为底：删掉这张卡片删的，盖上这张卡片改过和新增的，其余照旧。
     const fresh = readStore(storage);
-    const freshList = fresh ? fresh.configs : [];
+    // 存储里还没有的时候，卡片上看到的每一份都要存下来（包括没动过的默认那份）。
+    const freshList = fresh ? fresh.configs : store.configs.filter((x) => !deleted.has(x.id));
     const mine = new Map(store.configs.filter((x) => dirty.has(x.id)).map((x) => [x.id, x]));
     const configs = freshList.filter((x) => !deleted.has(x.id)).map((x) => mine.get(x.id) ?? x);
     for (const x of mine.values()) if (!configs.some((y) => y.id === x.id)) configs.push(x);
@@ -615,6 +639,7 @@ function createAiCard(env) {
   question.oninput = () => { get("aiAsk").disabled = aiRequestPending || !question.value.trim(); };
 
   async function request(test) {
+    commitUrl();
     if (aiRequestPending || !canWrite()) return;
     if (!test) clearPreview();
     const flat = current();

@@ -231,10 +231,17 @@ test("第 2 版里正在用的那一份不存在或不合格：当作还没设�
   assert.equal(saveStore(memoryStorage(), bad).ok, false);
 });
 
-test("中转那一份就算地址是 DeepSeek，也不带 extra：迁移、保存、再读，结果一样", () => {
+test("中转那一份带着 DeepSeek 专用参数（只有篡改才会这样）：读和存一致，都当作没设置", () => {
   const storage = memoryStorage();
-  storage.setItem("curio.ai", JSON.stringify({ ...editKey(defaultSettings(), "pass"), preset: "relay" }));
-  assert.deepEqual(readSettings(storage).extra, {});
-  assert.equal(saveStore(storage, readStore(storage)).ok, true);
-  assert.deepEqual(readSettings(storage).extra, {});
+  const tampered = { ...editKey(defaultSettings(), "pass"), preset: "relay" };
+  storage.setItem("curio.ai", JSON.stringify(tampered));
+  assert.equal(readSettings(storage), null);
+  assert.equal(saveSettings(memoryStorage(), tampered).ok, false);
+});
+
+test("用「别家兼容服务」模板填上 DeepSeek 的地址，和内置的 DeepSeek 发一样的参数", () => {
+  let store = addConfig(defaultStore(), newConfig(defaultStore().configs, "other"));
+  const r = editConfigAddress(store, store.active, "https://api.deepseek.com");
+  store = withConfig(r.store, r.store.active, { ...activeSettings(r.store), model: "deepseek-flash" });
+  assert.deepEqual(prepareSettings(activeSettings(store)).settings.extra, { thinking: { type: "disabled" } });
 });

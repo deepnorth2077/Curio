@@ -55,10 +55,12 @@ async function makeCard(storage, lock = { held: true }) {
   const fire = (el, type) => { el["on" + type]?.({ preventDefault() {} }); for (const f of el.listeners[type] || []) f(); };
   const pick = (id) => { $("aiConfig").value = id; fire($("aiConfig"), "change"); };
   const add = (template) => { $("aiTemplate").value = template; fire($("aiAdd"), "click"); };
-  const type = (id, text) => { $(id).value = text; fire($(id), "input"); };
+  const type = (id, text) => { $(id).value = text; fire($(id), "input"); if (id === "aiUrl") fire($(id), "change"); };
+  // 一个字一个字地打，只在最后离开输入框时算数
+  const typeSlowly = (id, text) => { for (let i = 1; i <= text.length; i++) { $(id).value = text.slice(0, i); fire($(id), "input"); } fire($(id), "change"); };
   const save = () => fire($("aiSettings"), "submit");
   const stored = () => JSON.parse(storage.getItem("curio.ai"));
-  return { ai, $, pick, add, type, save, stored, fire };
+  return { ai, $, pick, add, type, typeSlowly, save, stored, fire };
 }
 
 test("空设备上卡片能打开：一份 DeepSeek，提示还没设置", async () => {
@@ -159,4 +161,59 @@ test("只读窗口拿到写入权以后先重新读一遍：只改模型名保�
   tabB.save();
   assert.equal(tabB.stored().configs[0].key, "sk-new");
   assert.equal(tabB.stored().configs[0].model, "deepseek-pro");
+});
+
+// Codex #272 第三轮
+test("删掉一份（正在更换密钥的那份）再新增：新的那份不会接上旧的密钥和「保留原密钥」的提示", async () => {
+  const storage = memoryStorage();
+  const first = await makeCard(storage);
+  first.type("aiKey", "sk-first-123456");
+  first.add("other");
+  first.type("aiUrl", "https://a.example/v1");
+  first.type("aiModel", "m");
+  first.type("aiKey", "sk-a-secret-000");
+  first.save();
+  const c = await makeCard(storage);
+  c.fire(c.$("aiReplace"), "click");             // 正在更换「别家服务」那份
+  c.fire(c.$("aiDelete"), "click");               // 删掉它
+  c.add("relay");                                  // 新增一份，可能用回同一个编号
+  assert.equal(c.$("aiKey").placeholder, "");
+  c.type("aiUrl", "https://relay.example/v1");
+  c.type("aiKey", "x");
+  c.type("aiKey", "");
+  c.save();
+  const relay = c.stored().configs.find((x) => x.kind === "relay");
+  assert.equal(relay.key, "");
+});
+
+test("空设备上复制默认那份、改模型名、第一次保存：两份都留着", async () => {
+  const c = await makeCard(memoryStorage());
+  c.fire(c.$("aiCopy"), "click");                 // 原来那份一点没动
+  c.type("aiModel", "deepseek-pro");
+  c.save();
+  assert.equal(c.stored().configs.length, 2);
+  assert.deepEqual(c.stored().configs.map((x) => x.model), ["deepseek-flash", "deepseek-pro"]);
+});
+
+test("一个字一个字重打同一家的地址（只改路径）：不另存，密钥还在", async () => {
+  const c = await makeCard(memoryStorage());
+  c.type("aiKey", "sk-test-123456");
+  c.save();
+  c.typeSlowly("aiUrl", "https://api.deepseek.com/v1");
+  c.save();
+  assert.equal(c.stored().configs.length, 1);
+  assert.equal(c.stored().configs[0].key, "sk-test-123456");
+  assert.equal(c.stored().configs[0].base_url, "https://api.deepseek.com/v1");
+});
+
+test("很短的口令不显示末 4 位，只写「已保存」", async () => {
+  const storage = memoryStorage();
+  const first = await makeCard(storage);
+  first.add("relay");
+  first.type("aiUrl", "https://relay.example/v1");
+  first.type("aiKey", "abcd");
+  first.save();
+  const c = await makeCard(storage);
+  assert.equal(c.$("aiKeySuffix").textContent, "已保存");
+  assert.ok(!c.$("aiKeySuffix").textContent.includes("abcd"));
 });

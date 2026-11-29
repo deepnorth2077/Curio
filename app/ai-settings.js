@@ -44,10 +44,11 @@ export function defaultSettings(preset = "compatible") {
 export function editAddress(settings, base_url) {
   const origin = serviceOrigin(base_url);
   if (!origin || settings.key_origin !== origin) {
-    return { ...settings, base_url, key: "", key_origin: origin, extra: {} };
+    const isDeepSeek = settings.preset === "compatible" && serviceUrl(base_url)?.href.replace(/\/+$/, "") === PRESETS.compatible.base_url;
+    return { ...settings, base_url, key: "", key_origin: origin, extra: isDeepSeek ? deepSeekExtra() : {} };
   }
-  const isDeepSeek = serviceUrl(base_url).href.replace(/\/+$/, "") === PRESETS.compatible.base_url;
-  return { ...settings, base_url, extra: isDeepSeek ? settings.extra : {} };
+  const isDeepSeek = settings.preset === "compatible" && serviceUrl(base_url).href.replace(/\/+$/, "") === PRESETS.compatible.base_url;
+  return { ...settings, base_url, extra: isDeepSeek ? deepSeekExtra() : {} };
 }
 
 export function editKey(settings, key) {
@@ -97,15 +98,11 @@ export function prepareSettings(value) {
   if (key && url.protocol !== "https:") return invalid("带密钥只能用 https 地址");
 
   // extra 只属于「直连兼容服务」那一格；别的接法一律不带（迁移、保存、读取三处结果一致）。
-  let extra = {};
-  if (sameOrigin && value.preset === "compatible" && Object.keys(value.extra).length) {
-    const thinking = value.extra.thinking;
-    if (base_url !== PRESETS.compatible.base_url || Object.keys(value.extra).length !== 1 ||
-        !isObject(thinking) || Object.keys(thinking).length !== 1 || thinking.type !== "disabled") {
-      return invalid();
-    }
-    extra = deepSeekExtra();
-  }
+  // extra 不看存着的是什么，只按最后的地址推出来：直连兼容服务、地址正好是 DeepSeek 才带关思考的参数。
+  // 这样不管从哪个模板起步，同一个地址发出的请求都一样（Codex #272 第三轮第 5 条）。
+  const extra = value.preset === "compatible" && base_url === PRESETS.compatible.base_url ? deepSeekExtra() : {};
+  // 地址没换来源时，存着的 extra 只能是空的，或者正好等于推出来的那个；别的内容说明被改过，当作没设置。
+  if (sameOrigin && Object.keys(value.extra).length && JSON.stringify(value.extra) !== JSON.stringify(extra)) return invalid();
   return { ok: true, settings: {
     v: 1, preset: value.preset, base_url, model: value.model.trim(),
     key, key_origin: origin, extra, daily_calls: value.daily_calls,
@@ -141,9 +138,10 @@ function cleanName(name, fallback) {
   return text ? Array.from(text).slice(0, 20).join("") : fallback;
 }
 
-function nextId(configs) {
-  const used = new Set(configs.map((c) => c.id));
-  for (let n = 1; ; n++) if (!used.has("c" + n)) return "c" + n;
+// 新 id 总比列表里最大的大一，删掉的 id 不会马上被下一份接着用（Codex #272 第三轮第 1 条）。
+function nextId(configs, floor = 0) {
+  const top = Math.max(floor, 0, ...configs.map((c) => Number(/^c(\d+)$/.exec(c.id)?.[1] ?? 0)));
+  return "c" + (top + 1);
 }
 
 /** 按模板造一份新配置（还没存）。 */
@@ -234,8 +232,7 @@ function tidyConfig(raw, index) {
   out.key_origin = origin;
   if (raw.key_origin !== origin || (out.key && !out.base_url.trim().toLowerCase().startsWith("https://"))) out.key = "";
   const deepSeek = serviceUrl(out.base_url)?.href.replace(/\/+$/, "") === PRESETS.compatible.base_url;
-  out.extra = kind === "compatible" && deepSeek && raw.key_origin === origin && isObject(raw.extra) &&
-    raw.extra.thinking?.type === "disabled" ? deepSeekExtra() : {};
+  out.extra = kind === "compatible" && deepSeek ? deepSeekExtra() : {};
   return out;
 }
 
@@ -244,7 +241,7 @@ function strictActive(raw, daily_calls) {
   if (!isObject(raw) || !CONFIG_FIELDS.every((f) => f === "extra" ? isObject(raw.extra) : typeof raw[f] === "string")) return false;
   const checked = prepareSettings({ v: 1, preset: raw.kind, base_url: raw.base_url, model: raw.model, key: raw.key,
     key_origin: raw.key_origin, extra: raw.extra, daily_calls });
-  return checked.ok && checked.settings.key === raw.key && JSON.stringify(checked.settings.extra) === JSON.stringify(raw.extra);
+  return checked.ok && checked.settings.key === raw.key;
 }
 
 /** 读出来的任何东西都整理成第 2 版；读不懂、或者正在用的那一份不合格，就是 null（「还没设置」）。 */
