@@ -3,7 +3,7 @@
 // 竖切片 6b（docs/specs/backup.md）：存发布包、「上次恢复没做完」、家长页入口（家长页本身在 parent.js）。
 // 读写 IndexedDB、取当前时间、生成 ULID、洗牌都在这里做，结果作为参数交给内核和引擎。
 import { createLog } from "../kernel/js/log.js";
-import { projectMastery, groupAttempts, attemptRule } from "../kernel/js/mastery.js";
+import { projectMastery, groupAttempts } from "../kernel/js/mastery.js";
 import { createUlid } from "../kernel/js/ulid.js";
 import { startQuiz, step, DEFAULT_FEEDBACK } from "../engine/js/quiz.js";
 import { openStore } from "./store.js";
@@ -11,13 +11,13 @@ import { openSession, localReceipt, assemble, guardDeps, LockLostError, submitNa
 import { projectNavigator } from "../kernel/js/navigator.js";
 import { NAVIGATOR_FACES, checkNavigatorSvg, innerSvg, shownNavigator } from "./navigator.js";
 import { FrozenError } from "./commit.js";
-import { mountExploration, supportedExploration, stationCount } from "./exploration.js";
+import { mountExploration, supportedExploration, stationCount, activityChoices, firstExploration, explorationProgress } from "./exploration.js";
 import { Sk } from "./sketch.js";
 import { buildChart, nodeProgress, overviewSvg, placeChartLabels, animateOverview, nearestCons, constellationLayout, constellationSvg,
   legendHtml, consName, consId, BAND_NAME } from "./starchart.js";
 import { metroLayout, metroSvg, metroScroll, metroCardsHtml, LINE_NAME } from "./metro.js";
 import { aliasIndex, treeHtml, searchPoints, noteHtml } from "./explorer.js";
-import { renderParent, resetParent, abandonUnfinished, isClean, needsDot, TEXT as PTEXT,
+import { renderParent, resetParent, leaveParent, abandonUnfinished, isClean, needsDot, TEXT as PTEXT,
   refreshProfile, currentGradeOf, needsProfileHint, PROFILE_TEXT } from "./parent.js";
 import { Sfx } from "./sfx.js";
 import { resolvePalette } from "./theme.js";
@@ -810,11 +810,6 @@ function redrawChart(keep) {
   if (ns && saved.metro) { ns.scrollLeft = saved.sl; ns.scrollTop = saved.st; ns.dispatchEvent(new Event("scroll")); }
 }
 
-/** 这颗星能进的活动（动手探索、挑战）。 @param {any} node */
-function activityChoices(node) {
-  return nodeActivities(node).filter((a) => a.module || (a.entry.kind === "quiz" && a.def));
-}
-
 /** 现在不能开始活动时的一句话。 */
 function whyCantStart() {
   return app.mode === "recovering" ? "正在准备，等一下再点。" : app.mode === "unfinished" ? "请家长先看一看上面的提示。" : app.why === "lost" ? "请刷新页面。" : "这里只能看，不能开始挑战。";
@@ -826,10 +821,10 @@ function renderNote(model) {
   const p = model && app.note ? model.byId.get(app.note) : null;
   if (!p) { if (app.note && model) app.note = null; shell.classList.remove("note-open"); pane.innerHTML = ""; delete pane.dataset.for; return; }
   const card = app.pack.nodes.find((n) => n.id === p.id) || null;
-  const choices = card ? activityChoices(card) : [];
+  const choices = card ? activityChoices(card, app.pack.activities) : [];
   const evs = app.log ? app.log.events() : [];
   const lid = app.session?.identity.learner_id || evs.find((e) => typeof e.learner_id === "string")?.learner_id || "";
-  const simChoice = choices.find((a) => a.module);
+  const simChoice = firstExploration(choices);
   const simProg = simChoice && lid ? explorationProgress(evs, lid, simChoice.entry.id, simChoice.module.manifest) : null;
   const hasUnfinishedSim = !!simChoice && !(simProg && simProg.activityCompleted);
   const tasks = choices.map((a) => {
@@ -1215,6 +1210,7 @@ function openLeaf(id, el) {
   if (inDrawer) closeDrawer(false);
   if (app.view === "quiz" || app.view === "exploration" || app.mode === "stopped") return;
   if (app.view === "parent") {
+    leaveParent();
     app.view = "chart"; // 先设好：hashchange 看到已经不在家长页，不再重画
     location.hash = app.home === "metro" ? "#metro" : "#chart";
   }
@@ -1308,10 +1304,6 @@ function toast(text) {
 /* ============================================================
    开始挑战（规格 6.3「开始一次挑战」）：从笔记的「任务」进来
    ============================================================ */
-function nodeActivities(node) {
-  return (node.activities || []).map((id) => app.pack.activities.get(id)).filter(Boolean);
-}
-
 function openQuiz(node, def) {
   if (app.mode !== "writable" || !app.session) return;
   if (app.quiz?.def.id === def.id && pendingQuiz(app.quiz)) {
@@ -1335,30 +1327,7 @@ function canSwitchActivity() {
   return false;
 }
 
-/**
- * 合格尝试里已保存的站包括中途退出前完成的站。通关只认单独的结束事件。
- * 按活动 id 重建，不看 activity_version（docs/specs/navigators.md 第 6 节、slice-5a）：模块改了字节加版本，舰长做过的站照样算；
- * 站号超出当前模块站数的不算。要让旧进度失效的大改，出新的活动 id。
- */
-export function explorationProgress(events, learnerId, activityId, manifest) {
-  const stations = new Set(), count = stationCount(activityId, manifest);
-  for (const attempt of groupAttempts(events).values()) {
-    const first = attempt[0];
-    const content = first.content;
-    if (first.learner_id !== learnerId || content?.activity_id !== activityId ||
-        content.activity_kind !== "simulation" || attemptRule(attempt)) continue;
-    if (attempt[attempt.length - 1].verb === "attempt.completed") {
-      // 较早的记录只有整次完成。各站当时必须依次走完，重进时应能任选一站。
-      return { doneStations: Array.from({ length: count }, (_, i) => i + 1), activityCompleted: true };
-    }
-    for (const e of attempt) {
-      const value = e.payload.value;
-      if (e.verb === "sim.observed" && e.payload.observable === "station.completed" &&
-          Number.isInteger(value) && value >= 1 && value <= count) stations.add(value);
-    }
-  }
-  return { doneStations: [...stations].sort((a,b) => a-b), activityCompleted: false };
-}
+export { explorationProgress };
 
 function openExploration(node, module) {
   if (app.exploration || app.mode !== "writable" || !app.session) return;
@@ -2106,7 +2075,7 @@ async function boot() {
       const home = homeOfHash(location.hash), changed = home !== app.home;
       app.home = home;
       syncNav();
-      if (app.view === "parent") app.view = "chart";
+      if (app.view === "parent") { leaveParent(); app.view = "chart"; }
       else if (changed && app.view === "chart") { /* 换到另一个首页，笔记照旧开着 */ }
       else return;
     }

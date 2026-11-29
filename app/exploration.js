@@ -1,4 +1,5 @@
 // One verified release entry, one opaque iframe, one ordered stream of local writes.
+import { groupAttempts, attemptRule } from "../kernel/js/mastery.js";
 import { assemble, localReceipt } from "./session.js";
 import { validPalette, resolvePalette } from "./theme.js";
 
@@ -43,6 +44,39 @@ export function stationCount(id, manifest) {
   return legacyStationCounts.get(id) ?? 0;
 }
 export const supportedExploration = (id, manifest) => stationCount(id, manifest) > 0;
+
+/** 星球页和 AI 共用同一批已发布、可进入的活动，保留知识点卡上的顺序。 */
+export function activityChoices(node, activities) {
+  return (node.activities ?? []).map((id) => activities.get(id))
+    .filter((a) => a && (a.module || (a.entry.kind === "quiz" && a.def)));
+}
+
+export const firstExploration = (choices) => choices.find((activity) => activity.module);
+
+/**
+ * 合格尝试里已保存的站包括中途退出前完成的站。通关只认单独的结束事件。
+ * 按活动 id 重建，不看 activity_version（docs/specs/navigators.md 第 6 节、slice-5a）：模块改了字节加版本，舰长做过的站照样算；
+ * 站号超出当前模块站数的不算。要让旧进度失效的大改，出新的活动 id。
+ */
+export function explorationProgress(events, learnerId, activityId, manifest) {
+  const stations = new Set(), count = stationCount(activityId, manifest);
+  for (const attempt of groupAttempts(events).values()) {
+    const first = attempt[0];
+    const content = first.content;
+    if (first.learner_id !== learnerId || content?.activity_id !== activityId ||
+        content.activity_kind !== "simulation" || attemptRule(attempt)) continue;
+    if (attempt[attempt.length - 1].verb === "attempt.completed") {
+      // 较早的记录只有整次完成。各站当时必须依次走完，重进时应能任选一站。
+      return { doneStations: Array.from({ length: count }, (_, i) => i + 1), activityCompleted: true };
+    }
+    for (const e of attempt) {
+      const value = e.payload.value;
+      if (e.verb === "sim.observed" && e.payload.observable === "station.completed" &&
+          Number.isInteger(value) && value >= 1 && value <= count) stations.add(value);
+    }
+  }
+  return { doneStations: [...stations].sort((a,b) => a-b), activityCompleted: false };
+}
 
 const policy = [
   "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",

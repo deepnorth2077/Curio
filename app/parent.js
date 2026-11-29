@@ -3,8 +3,14 @@
 // 只通过 env 拿外壳的状态（存储、日志、写锁），不在模块顶层碰 DOM，Node 里也能导入。
 import { MESSAGES, generateKey, formatKey, parseKey, buildBackup, readBackup, fingerprint, buildExport } from "./backup.js";
 import { planRestore, runRestore, abandonRestore } from "./restore.js";
-import { projectProfile, schoolYear, grade } from "../kernel/js/profile.js";
+import { projectProfile, schoolYear, grade, currentGradeOf } from "../kernel/js/profile.js";
 import { submitCaregiver } from "./session.js";
+import { buildContext } from "./ai-navigator.js";
+import { createAi, parentErrorMessage } from "./ai-client.js";
+import { defaultSettings, readSettings, saveSettings, prepareSettings, serviceOrigin,
+  editAddress, editKey, switchPreset, fillDeepSeek, readCount } from "./ai-settings.js";
+
+export { currentGradeOf };
 
 /** 规格原话（2.3、6.1、第 7、10 节）。 */
 export const TEXT = Object.freeze({
@@ -70,13 +76,6 @@ export function needsDot(s, nowMs) {
 export function schoolYearText(nowMs) {
   const y = schoolYear(nowMs);
   return `这个学年：${y} 年 9 月～${y + 1} 年 8 月`;
-}
-
-/** 当前年级 1～12；没有资料、还没上小学、已经毕业时是 null。 @param {{entry_year: number}|null|undefined} profile @param {number} nowMs */
-export function currentGradeOf(profile, nowMs) {
-  if (!profile) return null;
-  const g = grade(profile.entry_year, nowMs);
-  return Number.isInteger(g) && g >= 1 && g <= 12 ? g : null;
 }
 
 /** 确认句：「这个学年读 3 年级，数学人教版，科学教科版」；越界时开头照实说「还没上小学」「已经毕业」。 @param {any} profile @param {number} nowMs */
@@ -163,12 +162,23 @@ const safeStorage = (kind) => { try { return kind === "local" ? globalThis.local
 /** @type {any} */
 let pv = { screen: "home" };
 let token = 0;
+let aiCard = null;
+// 对话随页面清空，尚未结束的请求仍占用这个入口。
+let aiRequestPending = false;
 /** 正在恢复（写事务进行中）：不让别的按钮插进来 */
 let running = false;
+
+/** 离开家长页即丢弃本次试问，并让尚未完成的渲染和回复失效。 */
+export function leaveParent() {
+  token++;
+  aiCard?.dispose();
+  aiCard = null;
+}
 
 /** 进入家长页时调用：回到首页（正在恢复时不打断）。 @param {{restoreOpen?: boolean}} [o] */
 export function resetParent(o = {}) {
   if (running) return;
+  leaveParent();
   freeUrl();
   pv = { screen: "home", restoreOpen: !!o.restoreOpen };
 }
@@ -210,6 +220,7 @@ export async function renderParent(env) {
     try { restored = JSON.parse(safeStorage("session")?.getItem(RESTORED_NOTE) || "null"); safeStorage("session")?.removeItem(RESTORED_NOTE); } catch { restored = null; }
     pv.snap = snap;
     const profileCard = profileCardHtml(env, clean);
+    const aiMount = '<div data-p="aiMount"></div>';
     const restoreForm = `<form class="p-form" data-p="restoreForm" autocomplete="off">
         <label class="p-label" for="rf">1. 选备份文件（名字像 curio-backup-….curio）</label>
         <input id="rf" name="file" type="file" class="p-file">
@@ -231,12 +242,13 @@ export async function renderParent(env) {
       </div>
       ${clean ? `<div class="card main-card"><h2>从备份恢复</h2><p>以前在别的设备上用过？选那台设备做的备份文件，输入恢复密钥。</p>${restoreForm}</div>
         ${profileCard}
-        <div class="card"><div class="btns start"><button class="btn" type="button" data-p="export">导出成文字</button></div></div>`
+        <div class="card"><div class="btns start"><button class="btn" type="button" data-p="export">导出成文字</button></div></div>${aiMount}`
       : `${profileCard}<div class="card"><h2>备份</h2>
           <div class="btns start"><button class="btn ink big" type="button" data-p="backup">做一份备份</button></div>
           <p class="small">${TEXT.keepSafe}</p>
           <div class="btns start"><button class="btn" type="button" data-p="export">导出成文字</button>${snap.recoveryKey ? `<button class="btn" type="button" data-p="showKey">再看一次恢复密钥</button>` : ""}</div>
         </div>
+        ${aiMount}
         <div class="card">${pv.restoreOpen ? `<h2>从备份恢复</h2>${restoreForm}` : `<p>从另一台设备做的备份里，把记录拿回来。</p><div class="btns start"><button class="btn big" type="button" data-p="openRestore">从备份恢复</button></div>`}</div>`}
       <p class="muted small p-note">${TEXT.noSync}</p>`;
   } else if (pv.screen === "key") {
@@ -314,12 +326,280 @@ export async function renderParent(env) {
   if (my !== token) return;
   main.innerHTML = `<section class="parent" aria-label="家长页">${html}</section>`;
   bind(env);
+  const mount = main.querySelector('[data-p="aiMount"]');
+  if (mount) {
+    aiCard ??= createAiCard(env);
+    mount.replaceWith(aiCard.card);
+    aiCard.refresh();
+  }
   const sel = pv.screen === "confirm" ? "#ck" : pv.screen === "home" && pv.profileConfirm ? '[data-p="profileYes"]' : pv.screen === "home" && pv.profileFocus ? "#profileCard" : "h1";
   const focus = /** @type {HTMLElement|null} */ (main.querySelector(sel) || main.querySelector("h1"));
   if (focus) { if (focus.tagName !== "BUTTON" && focus.tagName !== "INPUT") focus.setAttribute("tabindex", "-1"); focus.focus({ preventScroll: true }); }
   if (focus && focus.tagName !== "H1") focus.scrollIntoView({ block: "center" });
   else main.scrollTo({ top: 0 });
   pv.profileFocus = false;
+}
+
+/* 家长页的 AI 设置和试问台（ai.md 第 8 节）。这次访问的草稿和对话只随卡片存在。 */
+function createAiCard(env) {
+  const { app, holdsLock } = env;
+  const storage = safeStorage("local");
+  const canWrite = () => holdsLock() && app.mode === "writable";
+  const ai = createAi({ storage, canWrite });
+  const saved = readSettings(storage);
+  let draft = saved || defaultSettings();
+  let masked = !!saved?.key;
+  const edited = new Set(["base_url", "model"].filter((field) => draft[field] !== defaultSettings(draft.preset)[field]));
+  let history = [];
+  let conversationVersion = 0;
+  let settingsVersion = 0;
+  const card = document.createElement("section");
+  card.id = "aiCard";
+  card.className = "card";
+  card.setAttribute("aria-labelledby", "aiTitle");
+  card.innerHTML = `
+    <h2 id="aiTitle">AI 领航员</h2>
+    <form class="p-form" id="aiSettings" autocomplete="off" novalidate>
+      <fieldset class="ai-fields" id="aiSettingsFields">
+        <fieldset class="ai-presets"><legend class="p-label">接法</legend>
+          <label><input type="radio" name="preset" value="compatible">直连兼容服务</label>
+          <label><input type="radio" name="preset" value="local">家里电脑上的模型</label>
+          <label><input type="radio" name="preset" value="relay">自己部署的 Curio 中转</label>
+        </fieldset>
+        <p class="small muted" id="aiPresetHint"></p>
+        <label for="aiUrl" class="p-label">服务地址</label>
+        <input id="aiUrl" class="p-input" type="url" autocapitalize="none" spellcheck="false">
+        <label for="aiModel" class="p-label">模型名</label>
+        <input id="aiModel" class="p-input" type="text" autocapitalize="none" spellcheck="false">
+        <button class="btn" id="aiDeepSeek" type="button">填入 DeepSeek</button>
+        <label id="aiKeyLabel" for="aiKey" class="p-label">密钥</label>
+        <div id="aiMaskedKey" hidden><span id="aiKeySuffix"></span> <button class="btn" id="aiReplace" type="button">更换</button></div>
+        <input id="aiKey" class="p-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <p class="small p-msg" id="aiKeyNotice" role="status" hidden></p>
+        <label for="aiLimit" class="p-label">这台设备每天最多收几次回答</label>
+        <input id="aiLimit" class="p-input" type="number" inputmode="numeric" min="1" max="200" step="1">
+        <p id="aiCount" class="small muted"></p>
+        <div class="btns start"><button type="submit" class="btn ink">保存</button><button type="button" class="btn" id="aiTest">连通测试</button></div>
+      </fieldset>
+    </form>
+    <p class="small muted">连通测试会发出真实请求，可能计费。它不计入这台设备的次数，使用中转时会计入中转的次数。</p>
+    <p id="aiReadonly" class="muted small" hidden>请在正在用的那个窗口里做</p>
+    <p id="aiSettingStatus" role="status"></p>
+    <h3>试问台</h3>
+    <form class="p-form" id="aiTrial" autocomplete="off" novalidate>
+      <fieldset class="ai-fields" id="aiTrialFields">
+        <label for="aiStar" class="p-label">选一颗星</label>
+        <select id="aiStar" class="p-select"><option value="">不在任何星里</option></select>
+        <div id="aiSimulation" hidden>
+          <p id="aiExploration"></p>
+          <label for="aiProgress" class="p-label">探索进度</label>
+          <select id="aiProgress" class="p-select"><option value="unfinished">还没做完</option><option value="done">做完了</option></select>
+        </div>
+        <label for="aiQuestion" class="p-label">你的问题</label>
+        <textarea class="p-input" id="aiQuestion" rows="2"></textarea>
+        <div class="btns start"><button id="aiAsk" type="submit" class="btn ink">问</button><button id="aiNew" type="button" class="btn">新的对话</button></div>
+      </fieldset>
+    </form>
+    <p id="aiTrialStatus" role="status"></p>
+    <dl id="aiAnswers" aria-live="polite"></dl>
+    <details id="aiSent" hidden><summary>看看发出去了什么</summary><p class="small" id="aiSentParts"></p><pre id="aiMessages"></pre></details>
+    <p>孩子的问题和这颗星的要点会发给你选的服务，不带名字。</p>
+    <p>密钥只存在这台设备上，不进备份。请用一把余额小、可以随时作废的密钥。</p>
+    <details><summary>详细说明</summary>
+      <p>按这次提问的情况，服务会收到年龄段、这颗星的要点、探索做到哪一步、挑战里答错过的想法、这个问题和最近三轮问答。请提醒孩子别在问题里写名字和学校。</p>
+      <p>密钥末 4 位只是在页面上遮住。使用预付账户并关掉自动充值、不开后付费，余额才是最多会花的钱。第一次建议充 50 元。</p>
+      <p>连通测试也是真请求。超时的请求可能已经计费。清掉浏览器数据或换一个浏览器，这台设备的次数会重新计算。</p>
+      <p>就算在家里电脑上打开 Curio，也要让模型服务允许 Curio 的网址调用。Ollama 可设置 OLLAMA_ORIGINS。在 iPad 上，localhost 指的是 iPad 自己；请让服务监听电脑的局域网地址，在 iPad 上填那个地址。</p>
+      <p>浏览器可能会挡住从 https 页面发往局域网 http 地址的请求。电脑 Chrome 142 起可为部分地址授予本地网络权限；iPad 上以连通测试为准。也可用 iPad 信任的 https 证书，主机名要匹配，再允许 Curio 的来源。Curio 中转会把问题发给 DeepSeek。</p>
+    </details>`;
+
+  const get = (id) => card.querySelector("#" + id);
+  const radios = card.querySelectorAll('input[name="preset"]');
+  const url = get("aiUrl"), model = get("aiModel"), key = get("aiKey"), limit = get("aiLimit");
+  const star = get("aiStar"), progress = get("aiProgress"), question = get("aiQuestion");
+  const settingsStatus = get("aiSettingStatus"), trialStatus = get("aiTrialStatus");
+  const keyNotice = get("aiKeyNotice");
+  const nodes = [...(app.pack?.nodes || [])].sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  for (const node of nodes) star.add(new Option(node.title, node.id));
+
+  function contextFor(node) {
+    return buildContext({
+      card: node, activities: app.pack?.activities, events: app.log?.events() || [],
+      learnerId: app.session?.identity.learner_id, profile: app.profile?.profile,
+      nowMs: Date.now(), where: "star",
+    });
+  }
+  function clearPreview() {
+    get("aiSent").open = false;
+    get("aiSent").hidden = true;
+    get("aiSentParts").textContent = "";
+    get("aiMessages").textContent = "";
+  }
+  function clearChat() {
+    conversationVersion++;
+    history = [];
+    question.value = "";
+    trialStatus.textContent = "";
+    get("aiAnswers").replaceChildren();
+    clearPreview();
+    get("aiAsk").disabled = true;
+  }
+  function refresh() {
+    const enabled = canWrite();
+    get("aiSettingsFields").disabled = !enabled;
+    get("aiTrialFields").disabled = !enabled;
+    get("aiAsk").disabled = aiRequestPending || !question.value.trim();
+    get("aiTest").disabled = aiRequestPending;
+    get("aiCount").textContent = `这台设备今天收到的回答：${readCount(storage, Date.now())} 次`;
+    get("aiReadonly").hidden = enabled;
+  }
+  function drawFields() {
+    for (const r of radios) r.checked = draft.preset === r.value;
+    url.value = draft.base_url;
+    model.value = draft.model;
+    limit.value = draft.daily_calls;
+    key.hidden = masked;
+    key.value = masked ? "" : draft.key;
+    get("aiMaskedKey").hidden = !masked;
+    get("aiKeySuffix").textContent = masked ? (draft.key.length > 4 ? `已保存，末 4 位 ${draft.key.slice(-4)}` : "已保存") : "";
+    get("aiKeyLabel").textContent = draft.preset === "relay" ? "家庭口令" : "密钥";
+    get("aiDeepSeek").hidden = draft.preset !== "compatible";
+    get("aiPresetHint").textContent = {
+      compatible: "可以更换服务地址和模型名。服务须支持 OpenAI 兼容的非流式对话接口，并允许网页直接调用。仅支持流式调用的模型用不了。",
+      local: "填家里电脑上的模型服务地址和模型名，密钥可以空着。",
+      relay: "填中转地址，在末尾加 /v1。请先把 Curio 中转升级到有对话接口的版本。",
+    }[draft.preset];
+  }
+  function changeService(next) {
+    if (draft.base_url !== next.base_url || draft.preset !== next.preset) clearChat();
+    if (serviceOrigin(draft.base_url) !== serviceOrigin(next.base_url)) {
+      masked = false;
+      key.value = "";
+      keyNotice.hidden = false;
+      keyNotice.textContent = "服务地址换了，请重新填密钥";
+    }
+    draft = next;
+    onDetailsEdit();
+  }
+  function replaceKey() {
+    onDetailsEdit();
+    masked = false;
+    draft = editKey(draft, "");
+    drawFields();
+    key.focus();
+  }
+  function onDetailsEdit() {
+    settingsVersion++;
+    settingsStatus.textContent = "";
+  }
+  for (const r of radios) r.addEventListener("change", () => {
+    changeService(switchPreset(draft, r.value, edited));
+    drawFields();
+  });
+  get("aiDeepSeek").onclick = () => {
+    changeService(fillDeepSeek(draft));
+    edited.clear();
+    drawFields();
+  };
+  url.oninput = () => {
+    edited.add("base_url");
+    changeService(editAddress(draft, url.value));
+    // 保留原样输入的地址和光标；只有密钥框的可见性会随来源改变。
+    get("aiMaskedKey").hidden = !masked;
+    key.hidden = masked;
+    if (!masked && !draft.key) get("aiKeySuffix").textContent = "";
+  };
+  model.oninput = () => { edited.add("model"); draft = { ...draft, model: model.value }; onDetailsEdit(); };
+  limit.oninput = () => { draft = { ...draft, daily_calls: limit.valueAsNumber }; onDetailsEdit(); };
+  get("aiReplace").onclick = replaceKey;
+  key.oninput = () => {
+    draft = editKey(draft, key.value);
+    if (key.value) keyNotice.hidden = true;
+    onDetailsEdit();
+  };
+  get("aiSettings").onsubmit = (e) => {
+    e.preventDefault();
+    if (!canWrite()) return;
+    const r = saveSettings(storage, draft);
+    if (!r.ok) { settingsStatus.textContent = r.message; return; }
+    draft = r.settings;
+    masked = !!draft.key;
+    drawFields();
+    settingsStatus.textContent = "AI 领航员设置已保存。";
+  };
+  star.onchange = () => {
+    clearChat();
+    const exploration = contextFor(nodes.find((n) => n.id === star.value)).context?.exploration;
+    get("aiSimulation").hidden = !exploration;
+    get("aiExploration").textContent = exploration ? `模拟：动手探索「${exploration.title}」` : "";
+    progress.value = "unfinished";
+    refresh();
+  };
+  progress.onchange = () => { clearChat(); refresh(); };
+  get("aiNew").onclick = () => { clearChat(); refresh(); question.focus(); };
+  question.oninput = () => { get("aiAsk").disabled = aiRequestPending || !question.value.trim(); };
+
+  async function request(test) {
+    if (aiRequestPending || !canWrite()) return;
+    if (!test) clearPreview();
+    const checked = prepareSettings(draft);
+    const status = test ? settingsStatus : trialStatus;
+    if (!checked.ok) { status.textContent = checked.message; return; }
+    const settings = checked.settings;
+    const text = question.value.trim();
+    if (!test && !text) return;
+    const { age_band, context } = contextFor(test ? null : nodes.find((n) => n.id === star.value));
+    if (context?.exploration) {
+      context.progress.activity_completed = progress.value === "done";
+      if (context.progress.activity_completed) {
+        context.progress.completed_stations = Array.from({ length: context.exploration.station_count }, (_, i) => i + 1);
+      }
+    }
+    const version = test ? settingsVersion : conversationVersion;
+    aiRequestPending = true;
+    refresh();
+    status.textContent = test ? "正在测试连接……" : "领航员正在回答……";
+    const onMessages = (messages) => {
+      if (version !== conversationVersion) return;
+      const parts = ["年龄段"];
+      if (context) parts.push("这颗星的要点");
+      if (context?.progress) parts.push("探索进度");
+      if (context?.wrong_guesses.length) parts.push("挑战里的想法");
+      parts.push(`${(messages.length - 2) / 2} 轮历史`);
+      get("aiSentParts").textContent = "这次带了：" + parts.join("、");
+      get("aiMessages").textContent = JSON.stringify(messages, null, 2);
+      get("aiSent").hidden = false;
+    };
+    try {
+      const r = test ? await ai.testConnection(settings, { age_band }) :
+        await ai.ask("tutor.ask", { question: text, age_band, context, history, settings, onMessages });
+      if (version !== (test ? settingsVersion : conversationVersion)) return;
+      if (!r.ok) {
+        const now = Date.now();
+        status.textContent = parentErrorMessage(r, settings, now, readCount(storage, now));
+        return;
+      }
+      if (test) { status.textContent = `通了，用了 ${r.ms} 毫秒，模型 ${settings.model}`; return; }
+      history = [...history, { q: text, a: r.answer }].slice(-3);
+      const turns = history.flatMap(({ q, a }) => {
+        const term = document.createElement("dt"), answer = document.createElement("dd");
+        term.textContent = q;
+        answer.textContent = a;
+        return [term, answer];
+      });
+      get("aiAnswers").replaceChildren(...turns);
+      if (question.value.trim() === text) question.value = "";
+      status.textContent = "";
+    } finally {
+      aiRequestPending = false;
+      aiCard?.refresh();
+    }
+  }
+  get("aiTest").onclick = () => request(true);
+  get("aiTrial").onsubmit = (e) => { e.preventDefault(); request(false); };
+  settingsStatus.textContent = saved ? "" : "还没设置 AI 领航员。";
+  drawFields();
+  return { card, refresh, dispose() { clearChat(); onDetailsEdit(); } };
 }
 
 /** 「舰长资料」一块。 @param {Env} env @param {boolean} clean */
