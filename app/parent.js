@@ -7,8 +7,8 @@ import { projectProfile, schoolYear, grade, currentGradeOf } from "../kernel/js/
 import { submitCaregiver } from "./session.js";
 import { buildContext } from "./ai-navigator.js";
 import { createAi, parentErrorMessage } from "./ai-client.js";
-import { defaultSettings, readSettings, saveSettings, prepareSettings, serviceOrigin,
-  editAddress, editKey, switchPreset, fillDeepSeek, readCount } from "./ai-settings.js";
+import { defaultStore, readStore, saveStore, activeSettings, findConfig, withConfig, setActive, renameConfig, addConfig,
+  copyConfig, deleteConfig, newConfig, editConfigAddress, MAX_CONFIGS, prepareSettings, editKey, readCount } from "./ai-settings.js";
 
 export { currentGradeOf };
 
@@ -346,10 +346,16 @@ function createAiCard(env) {
   const storage = safeStorage("local");
   const canWrite = () => holdsLock() && app.mode === "writable";
   const ai = createAi({ storage, canWrite });
-  const saved = readSettings(storage);
-  let draft = saved || defaultSettings();
-  let masked = !!saved?.key;
-  const edited = new Set(["base_url", "model"].filter((field) => draft[field] !== defaultSettings(draft.preset)[field]));
+  // 配置列表（ai.md 第 3、8 节）：store 是整份，正在用的那一份由 store.active 指出。
+  let savedStore = readStore(storage);
+  let store = savedStore || defaultStore();
+  const current = () => activeSettings(store);
+  const cur = () => findConfig(store);
+  // 这张卡片里改过、新增的配置 id，删掉的 id，以及是否改过每日上限。保存时盖到存储里最新的那份上。
+  let dirty = new Set(), deleted = new Set(), dailyDirty = false;
+  // 正在输入或更换密钥的那几份；更换时记下原来的密钥，没输入（或删光）就还用它。
+  let typing = {}, replacing = {}, originalKey = {};
+  let lastEnabled = null;
   let history = [];
   let conversationVersion = 0;
   let settingsVersion = 0;
@@ -361,22 +367,29 @@ function createAiCard(env) {
     <h2 id="aiTitle">AI 领航员</h2>
     <form class="p-form" id="aiSettings" autocomplete="off" novalidate>
       <fieldset class="ai-fields" id="aiSettingsFields">
-        <fieldset class="ai-presets"><legend class="p-label">接法</legend>
-          <label><input type="radio" name="preset" value="compatible">直连兼容服务</label>
-          <label><input type="radio" name="preset" value="local">家里电脑上的模型</label>
-          <label><input type="radio" name="preset" value="relay">自己部署的 Curio 中转</label>
-        </fieldset>
+        <label for="aiConfig" class="p-label">用哪一份配置</label>
+        <select id="aiConfig" class="p-select"></select>
+        <div class="btns start">
+          <select id="aiTemplate" class="p-select" aria-label="新增的模板">
+            <option value="deepseek">DeepSeek</option><option value="other">别家兼容服务</option>
+            <option value="local">家里电脑上的模型</option><option value="relay">Curio 中转</option>
+          </select>
+          <button class="btn" id="aiAdd" type="button">新增</button>
+          <button class="btn" id="aiCopy" type="button">复制这一份</button>
+          <button class="btn" id="aiDelete" type="button">删除这一份</button>
+        </div>
         <p class="small muted" id="aiPresetHint"></p>
+        <label for="aiName" class="p-label">名字</label>
+        <input id="aiName" class="p-input" type="text" maxlength="20">
         <label for="aiUrl" class="p-label">服务地址</label>
         <input id="aiUrl" class="p-input" type="url" autocapitalize="none" spellcheck="false">
         <label for="aiModel" class="p-label">模型名</label>
         <input id="aiModel" class="p-input" type="text" autocapitalize="none" spellcheck="false">
-        <button class="btn" id="aiDeepSeek" type="button">填入 DeepSeek</button>
         <label id="aiKeyLabel" for="aiKey" class="p-label">密钥</label>
         <div id="aiMaskedKey" hidden><span id="aiKeySuffix"></span> <button class="btn" id="aiReplace" type="button">更换</button></div>
         <input id="aiKey" class="p-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
         <p class="small p-msg" id="aiKeyNotice" role="status" hidden></p>
-        <label for="aiLimit" class="p-label">这台设备每天最多收几次回答</label>
+        <label for="aiLimit" class="p-label">这台设备每天最多收几次回答（所有配置共用）</label>
         <input id="aiLimit" class="p-input" type="number" inputmode="numeric" min="1" max="200" step="1">
         <p id="aiCount" class="small muted"></p>
         <div class="btns start"><button type="submit" class="btn ink">保存</button><button type="button" class="btn" id="aiTest">连通测试</button></div>
@@ -414,7 +427,7 @@ function createAiCard(env) {
     </details>`;
 
   const get = (id) => card.querySelector("#" + id);
-  const radios = card.querySelectorAll('input[name="preset"]');
+  const configSel = get("aiConfig"), nameIn = get("aiName");
   const url = get("aiUrl"), model = get("aiModel"), key = get("aiKey"), limit = get("aiLimit");
   const star = get("aiStar"), progress = get("aiProgress"), question = get("aiQuestion");
   const settingsStatus = get("aiSettingStatus"), trialStatus = get("aiTrialStatus");
@@ -446,6 +459,9 @@ function createAiCard(env) {
   }
   function refresh() {
     const enabled = canWrite();
+    // 只读的窗口拿到写入权以后，从存储重新读一遍（只读时改不了东西，不会丢掉什么）。
+    if (enabled && lastEnabled === false && !dirty.size && !deleted.size && !dailyDirty) reload();
+    lastEnabled = enabled;
     get("aiSettingsFields").disabled = !enabled;
     get("aiTrialFields").disabled = !enabled;
     get("aiAsk").disabled = aiRequestPending || !question.value.trim();
@@ -453,77 +469,160 @@ function createAiCard(env) {
     get("aiCount").textContent = `这台设备今天收到的回答：${readCount(storage, Date.now())} 次`;
     get("aiReadonly").hidden = enabled;
   }
+  function reload() {
+    savedStore = readStore(storage);
+    store = savedStore || defaultStore();
+    typing = {}; replacing = {}; originalKey = {};
+    drawFields();
+  }
   function drawFields() {
-    for (const r of radios) r.checked = draft.preset === r.value;
-    url.value = draft.base_url;
-    model.value = draft.model;
-    limit.value = draft.daily_calls;
+    const c = cur();
+    configSel.replaceChildren(...store.configs.map((x) => new Option(`${x.name} · ${x.model || "还没填模型"}`, x.id)));
+    configSel.value = store.active;
+    nameIn.value = c.name;
+    url.value = c.base_url;
+    model.value = c.model;
+    limit.value = store.daily_calls;
+    const masked = !!c.key && !typing[c.id] && !replacing[c.id];
     key.hidden = masked;
-    key.value = masked ? "" : draft.key;
+    key.value = masked || replacing[c.id] ? (replacing[c.id] && c.key !== originalKey[c.id]?.key ? c.key : "") : c.key;
+    key.placeholder = replacing[c.id] ? "输入新的密钥；不输入就保留原来的" : "";
     get("aiMaskedKey").hidden = !masked;
-    get("aiKeySuffix").textContent = masked ? (draft.key.length > 4 ? `已保存，末 4 位 ${draft.key.slice(-4)}` : "已保存") : "";
-    get("aiKeyLabel").textContent = draft.preset === "relay" ? "家庭口令" : "密钥";
-    get("aiDeepSeek").hidden = draft.preset !== "compatible";
+    const saved = savedStore && findConfig(savedStore, c.id)?.key === c.key;
+    // 太短的密钥或口令，末 4 位就等于全部；这时只写「已保存」（Codex #272 第三轮第 4 条）。
+    const tail = c.key.length >= 12 ? `，末 4 位 ${c.key.slice(-4)}` : "";
+    get("aiKeySuffix").textContent = masked ? `${saved ? "已保存" : "已填好（还没保存）"}${tail}` : "";
+    get("aiKeyLabel").textContent = c.kind === "relay" ? "家庭口令" : "密钥";
+    get("aiAdd").disabled = get("aiCopy").disabled = store.configs.length >= MAX_CONFIGS;
+    get("aiDelete").disabled = store.configs.length <= 1;
     get("aiPresetHint").textContent = {
-      compatible: "可以更换服务地址和模型名。服务须支持 OpenAI 兼容的非流式对话接口，并允许网页直接调用。仅支持流式调用的模型用不了。",
+      compatible: "服务须支持 OpenAI 兼容的非流式对话接口，并允许网页直接调用。仅支持流式调用的模型用不了。",
       local: "填家里电脑上的模型服务地址和模型名，密钥可以空着。",
       relay: "填中转地址，在末尾加 /v1。请先把 Curio 中转升级到有对话接口的版本。",
-    }[draft.preset];
-  }
-  function changeService(next) {
-    if (draft.base_url !== next.base_url || draft.preset !== next.preset) clearChat();
-    if (serviceOrigin(draft.base_url) !== serviceOrigin(next.base_url)) {
-      masked = false;
-      key.value = "";
-      keyNotice.hidden = false;
-      keyNotice.textContent = "服务地址换了，请重新填密钥";
-    }
-    draft = next;
-    onDetailsEdit();
-  }
-  function replaceKey() {
-    onDetailsEdit();
-    masked = false;
-    draft = editKey(draft, "");
-    drawFields();
-    key.focus();
+    }[c.kind];
   }
   function onDetailsEdit() {
     settingsVersion++;
     settingsStatus.textContent = "";
   }
-  for (const r of radios) r.addEventListener("change", () => {
-    changeService(switchPreset(draft, r.value, edited));
-    drawFields();
-  });
-  get("aiDeepSeek").onclick = () => {
-    changeService(fillDeepSeek(draft));
-    edited.clear();
-    drawFields();
-  };
-  url.oninput = () => {
-    edited.add("base_url");
-    changeService(editAddress(draft, url.value));
-    // 保留原样输入的地址和光标；只有密钥框的可见性会随来源改变。
-    get("aiMaskedKey").hidden = !masked;
-    key.hidden = masked;
-    if (!masked && !draft.key) get("aiKeySuffix").textContent = "";
-  };
-  model.oninput = () => { edited.add("model"); draft = { ...draft, model: model.value }; onDetailsEdit(); };
-  limit.oninput = () => { draft = { ...draft, daily_calls: limit.valueAsNumber }; onDetailsEdit(); };
-  get("aiReplace").onclick = replaceKey;
-  key.oninput = () => {
-    draft = editKey(draft, key.value);
-    if (key.value) keyNotice.hidden = true;
+  function touch(next) { store = next; dirty.add(store.active); onDetailsEdit(); }
+  // 一份配置的编辑状态（正在输入、正在更换、更换前的密钥）只属于这一份；删掉、新建时都清掉，
+  // 免得新的一份接上旧的一份的密钥（Codex #272 第三轮第 1 条）。
+  function forget(id) { delete typing[id]; delete replacing[id]; delete originalKey[id]; }
+  function notice(text) { keyNotice.hidden = !text; keyNotice.textContent = text || ""; }
+
+  configSel.onchange = () => {
+    commitUrl();
+    if (configSel.value === store.active) return;
+    clearChat();
+    store = setActive(store, configSel.value);
+    notice("");
     onDetailsEdit();
+    drawFields();
+  };
+  get("aiAdd").onclick = () => {
+    commitUrl();
+    const next = addConfig(store, newConfig(store.configs, get("aiTemplate").value));
+    if (next === store) return;
+    forget(next.active);
+    clearChat();
+    touch(next);
+    notice("");
+    drawFields();
+    nameIn.focus();
+  };
+  get("aiCopy").onclick = () => {
+    commitUrl();
+    const next = copyConfig(store);
+    if (next === store) return;
+    forget(next.active);
+    clearChat();
+    touch(next);
+    notice("已复制。改个名字和模型名就行，密钥一起带过来了。");
+    drawFields();
+  };
+  get("aiDelete").onclick = () => {
+    commitUrl();
+    if (store.configs.length <= 1) return;
+    clearChat();
+    deleted.add(store.active);
+    dirty.delete(store.active);
+    forget(store.active);
+    store = deleteConfig(store);
+    onDetailsEdit();
+    notice("");
+    drawFields();
+  };
+  nameIn.oninput = () => { touch(renameConfig(store, store.active, nameIn.value)); configSel.replaceChildren(...store.configs.map((x) => new Option(`${x.name} · ${x.model || "还没填模型"}`, x.id))); configSel.value = store.active; };
+  // 地址要等输完（离开输入框、按回车，或者点别的按钮）才算数：打到一半时不判断是不是另一家服务，
+  // 免得一个字一个字重打同一个地址时被另存出一份（Codex #272 第三轮第 3 条）。
+  let urlPending = false;
+  url.oninput = () => { urlPending = true; onDetailsEdit(); };
+  function commitUrl() {
+    if (!urlPending) return;
+    urlPending = false;
+    if (url.value === cur().base_url) return;
+    const r = editConfigAddress(store, store.active, url.value);
+    if (r.blocked) {
+      url.value = cur().base_url;
+      notice(`已经存了 ${MAX_CONFIGS} 份配置。要换成别的服务，先删掉一份，或者新增。`);
+      return;
+    }
+    clearChat();
+    if (r.forked) forget(r.store.active);
+    touch(r.store);
+    if (r.forked) {
+      notice(`这是另一家服务的地址，已另存成新的一份「${cur().name}」，原来那一份连同密钥都没动。请给这一份填密钥。`);
+      drawFields();
+    }
+  }
+  url.onchange = commitUrl;
+  model.oninput = () => { touch(withConfig(store, store.active, { ...current(), model: model.value })); };
+  limit.oninput = () => { dailyDirty = true; store = { ...store, daily_calls: limit.valueAsNumber }; onDetailsEdit(); };
+  get("aiReplace").onclick = () => {
+    commitUrl();
+    const c = cur();
+    replacing[c.id] = true;
+    originalKey[c.id] = { key: c.key, origin: c.key_origin };
+    onDetailsEdit();
+    drawFields();
+    key.focus();
+  };
+  key.oninput = () => {
+    const c = cur();
+    if (replacing[c.id]) {
+      // 删光了就还用原来那把；输入了才换。
+      // 原来那把只在地址来源没变时才能拿回来。
+      const orig = originalKey[c.id];
+      const back = orig && orig.origin === c.key_origin ? orig.key : "";
+      touch(withConfig(store, c.id, editKey(current(), key.value || back)));
+      return;
+    }
+    typing[c.id] = true;
+    touch(withConfig(store, c.id, editKey(current(), key.value)));
+    if (key.value) notice("");
   };
   get("aiSettings").onsubmit = (e) => {
     e.preventDefault();
     if (!canWrite()) return;
-    const r = saveSettings(storage, draft);
+    commitUrl();
+    // 以存储里最新的为底：删掉这张卡片删的，盖上这张卡片改过和新增的，其余照旧。
+    const fresh = readStore(storage);
+    // 存储里还没有的时候，卡片上看到的每一份都要存下来（包括没动过的默认那份）。
+    const freshList = fresh ? fresh.configs : store.configs.filter((x) => !deleted.has(x.id));
+    const mine = new Map(store.configs.filter((x) => dirty.has(x.id)).map((x) => [x.id, x]));
+    const configs = freshList.filter((x) => !deleted.has(x.id)).map((x) => mine.get(x.id) ?? x);
+    for (const x of mine.values()) if (!configs.some((y) => y.id === x.id)) configs.push(x);
+    if (!configs.some((x) => x.id === store.active)) { const own = findConfig(store); if (own) configs.push(own); }
+    const merged = { v: 2, active: store.active, configs,
+      daily_calls: dailyDirty || !fresh ? store.daily_calls : fresh.daily_calls };
+    const r = saveStore(storage, merged);
     if (!r.ok) { settingsStatus.textContent = r.message; return; }
-    draft = r.settings;
-    masked = !!draft.key;
+    savedStore = r.store;
+    store = r.store;
+    dirty = new Set(); deleted = new Set(); dailyDirty = false;
+    typing = {}; replacing = {}; originalKey = {};
+    notice("");
     drawFields();
     settingsStatus.textContent = "AI 领航员设置已保存。";
   };
@@ -540,9 +639,11 @@ function createAiCard(env) {
   question.oninput = () => { get("aiAsk").disabled = aiRequestPending || !question.value.trim(); };
 
   async function request(test) {
+    commitUrl();
     if (aiRequestPending || !canWrite()) return;
     if (!test) clearPreview();
-    const checked = prepareSettings(draft);
+    const flat = current();
+    const checked = flat ? prepareSettings(flat) : { ok: false, message: "请先选一份配置。" };
     const status = test ? settingsStatus : trialStatus;
     if (!checked.ok) { status.textContent = checked.message; return; }
     const settings = checked.settings;
@@ -597,10 +698,13 @@ function createAiCard(env) {
   }
   get("aiTest").onclick = () => request(true);
   get("aiTrial").onsubmit = (e) => { e.preventDefault(); request(false); };
-  settingsStatus.textContent = saved ? "" : "还没设置 AI 领航员。";
+  settingsStatus.textContent = savedStore ? "" : "还没设置 AI 领航员。";
   drawFields();
+  lastEnabled = canWrite();
   return { card, refresh, dispose() { clearChat(); onDetailsEdit(); } };
 }
+/** 只给测试用：不经过整个家长页，直接造出 AI 卡片。 */
+export const createAiCardForTest = createAiCard;
 
 /** 「舰长资料」一块。 @param {Env} env @param {boolean} clean */
 function profileCardHtml(env, clean) {
