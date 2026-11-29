@@ -7,8 +7,8 @@ import { projectProfile, schoolYear, grade, currentGradeOf } from "../kernel/js/
 import { submitCaregiver } from "./session.js";
 import { buildContext } from "./ai-navigator.js";
 import { createAi, parentErrorMessage } from "./ai-client.js";
-import { defaultSettings, readSettings, saveSettings, prepareSettings, serviceOrigin,
-  editAddress, editKey, switchPreset, fillDeepSeek, readCount } from "./ai-settings.js";
+import { defaultStore, readStore, saveStore, activeSettings, withProfile, setActive, prepareSettings, serviceOrigin,
+  editAddress, editKey, fillDeepSeek, readCount } from "./ai-settings.js";
 
 export { currentGradeOf };
 
@@ -346,10 +346,14 @@ function createAiCard(env) {
   const storage = safeStorage("local");
   const canWrite = () => holdsLock() && app.mode === "writable";
   const ai = createAi({ storage, canWrite });
-  const saved = readSettings(storage);
-  let draft = saved || defaultSettings();
-  let masked = !!saved?.key;
-  const edited = new Set(["base_url", "model"].filter((field) => draft[field] !== defaultSettings(draft.preset)[field]));
+  // 三种接法各一格；draft 总是「正在用的那一格」的扁平视图，store 是整份。
+  const savedStore = readStore(storage);
+  let store = savedStore || defaultStore();
+  let draft = activeSettings(store);
+  const maskedOf = (st) => Object.fromEntries(Object.entries(st.profiles).map(([p, prof]) => [p, !!savedStore && !!prof.key]));
+  const maskedBy = maskedOf(store);
+  let masked = maskedBy[draft.preset];
+  const keep = (next) => { draft = next; store = withProfile(store, next); };
   let history = [];
   let conversationVersion = 0;
   let settingsVersion = 0;
@@ -478,13 +482,15 @@ function createAiCard(env) {
       keyNotice.hidden = false;
       keyNotice.textContent = "服务地址换了，请重新填密钥";
     }
-    draft = next;
+    keep(next);
+    maskedBy[draft.preset] = masked;
     onDetailsEdit();
   }
   function replaceKey() {
     onDetailsEdit();
     masked = false;
-    draft = editKey(draft, "");
+    maskedBy[draft.preset] = false;
+    keep(editKey(draft, ""));
     drawFields();
     key.focus();
   }
@@ -492,38 +498,45 @@ function createAiCard(env) {
     settingsVersion++;
     settingsStatus.textContent = "";
   }
+  // 单选只换正在用的那一格：三份里填过的东西都不丢。
   for (const r of radios) r.addEventListener("change", () => {
-    changeService(switchPreset(draft, r.value, edited));
+    if (r.value === draft.preset) return;
+    clearChat();
+    store = setActive(store, r.value);
+    draft = activeSettings(store);
+    masked = maskedBy[draft.preset];
+    keyNotice.hidden = true;
+    onDetailsEdit();
     drawFields();
   });
   get("aiDeepSeek").onclick = () => {
     changeService(fillDeepSeek(draft));
-    edited.clear();
     drawFields();
   };
   url.oninput = () => {
-    edited.add("base_url");
     changeService(editAddress(draft, url.value));
     // 保留原样输入的地址和光标；只有密钥框的可见性会随来源改变。
     get("aiMaskedKey").hidden = !masked;
     key.hidden = masked;
     if (!masked && !draft.key) get("aiKeySuffix").textContent = "";
   };
-  model.oninput = () => { edited.add("model"); draft = { ...draft, model: model.value }; onDetailsEdit(); };
-  limit.oninput = () => { draft = { ...draft, daily_calls: limit.valueAsNumber }; onDetailsEdit(); };
+  model.oninput = () => { keep({ ...draft, model: model.value }); onDetailsEdit(); };
+  limit.oninput = () => { keep({ ...draft, daily_calls: limit.valueAsNumber }); onDetailsEdit(); };
   get("aiReplace").onclick = replaceKey;
   key.oninput = () => {
-    draft = editKey(draft, key.value);
+    keep(editKey(draft, key.value));
     if (key.value) keyNotice.hidden = true;
     onDetailsEdit();
   };
   get("aiSettings").onsubmit = (e) => {
     e.preventDefault();
     if (!canWrite()) return;
-    const r = saveSettings(storage, draft);
+    const r = saveStore(storage, store);
     if (!r.ok) { settingsStatus.textContent = r.message; return; }
-    draft = r.settings;
-    masked = !!draft.key;
+    store = r.store;
+    draft = activeSettings(store);
+    for (const [p, prof] of Object.entries(store.profiles)) maskedBy[p] = !!prof.key;
+    masked = maskedBy[draft.preset];
     drawFields();
     settingsStatus.textContent = "AI 领航员设置已保存。";
   };

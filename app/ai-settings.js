@@ -119,20 +119,101 @@ function readJson(storage, key) {
   }
 }
 
-export function readSettings(storage) {
-  return prepareSettings(readJson(storage, SETTINGS_KEY)).settings ?? null;
+/* ---------- 三种接法各存一份（ai.md 第 3 节，2026-11-29 第 4 稿） ----------
+ * curio.ai 第 2 版：{v: 2, active, profiles: {compatible, local, relay}, daily_calls}。
+ * 每份 profile 是 {base_url, model, key, key_origin, extra}。单选只换 active，不改任何一份。
+ * 第 1 版（只有一份）读进来时放进它自己那一格，其余两格用默认值。 */
+
+const PROFILE_FIELDS = ["base_url", "model", "key", "key_origin", "extra"];
+
+function defaultProfile(preset) {
+  const { preset: _p, v: _v, daily_calls: _d, ...profile } = defaultSettings(preset);
+  return profile;
 }
 
-export function saveSettings(storage, value) {
-  const result = prepareSettings(value);
-  if (result.ok) {
-    try {
-      storage.setItem(SETTINGS_KEY, JSON.stringify(result.settings));
-    } catch {
-      return invalid("这台设备无法保存 AI 设置。");
-    }
+export function defaultStore() {
+  return { v: 2, active: "compatible", daily_calls: 30,
+    profiles: Object.fromEntries(Object.keys(PRESETS).map((p) => [p, defaultProfile(p)])) };
+}
+
+function pickProfile(value) {
+  return Object.fromEntries(PROFILE_FIELDS.map((f) => [f, value[f]]));
+}
+
+/** 把某一格的内容拼成第 1 版那种扁平的设置，交给 prepareSettings 和请求。 */
+export function activeSettings(store, preset = store.active) {
+  return { v: 1, preset, ...store.profiles[preset], daily_calls: store.daily_calls };
+}
+
+/** 把扁平的设置写回它自己那一格，active 跟着它。 */
+export function withProfile(store, flat) {
+  return { ...store, active: flat.preset, daily_calls: flat.daily_calls,
+    profiles: { ...store.profiles, [flat.preset]: pickProfile(flat) } };
+}
+
+/** 只换正在用的那一格，三份内容都不动。 */
+export function setActive(store, preset) {
+  return Object.hasOwn(PRESETS, preset) ? { ...store, active: preset } : store;
+}
+
+/** 没在用的那几格可能没填完，照样保留；只去掉和自己地址对不上的密钥和 extra。 */
+function tidyProfile(preset, profile) {
+  const base = defaultProfile(preset);
+  if (!isObject(profile)) return base;
+  const out = { ...base };
+  for (const f of ["base_url", "model", "key"]) if (typeof profile[f] === "string") out[f] = profile[f];
+  const origin = serviceOrigin(out.base_url);
+  out.key_origin = origin;
+  if (profile.key_origin !== origin || (out.key && !out.base_url.trim().toLowerCase().startsWith("https://"))) out.key = "";
+  const deepSeek = serviceUrl(out.base_url)?.href.replace(/\/+$/, "") === PRESETS.compatible.base_url;
+  out.extra = preset === "compatible" && deepSeek && profile.key_origin === origin && isObject(profile.extra) &&
+    profile.extra.thinking?.type === "disabled" ? deepSeekExtra() : {};
+  return out;
+}
+
+/** 读出来的任何东西都整理成第 2 版；读不懂就是 null（「还没设置」）。 */
+function toStore(raw) {
+  if (!isObject(raw)) return null;
+  if (raw.v === 1) {
+    const checked = prepareSettings(raw);
+    if (!checked.ok) return null;
+    return withProfile(defaultStore(), checked.settings);
   }
-  return result;
+  if (raw.v !== 2 || !Object.hasOwn(PRESETS, raw.active) || !isObject(raw.profiles)) return null;
+  const store = { v: 2, active: raw.active, daily_calls: raw.daily_calls,
+    profiles: Object.fromEntries(Object.keys(PRESETS).map((p) => [p, tidyProfile(p, raw.profiles[p])])) };
+  return prepareSettings(activeSettings(store)).ok ? store : null;
+}
+
+export function readStore(storage) {
+  return toStore(readJson(storage, SETTINGS_KEY));
+}
+
+export function readSettings(storage) {
+  const store = readStore(storage);
+  return store ? prepareSettings(activeSettings(store)).settings : null;
+}
+
+/** 保存整份：正在用的那一格必须合格，另外几格原样（整理过）留着。 */
+export function saveStore(storage, store) {
+  const result = prepareSettings(activeSettings(store));
+  if (!result.ok) return result;
+  const next = withProfile({ ...store, profiles: Object.fromEntries(Object.keys(PRESETS).map((p) =>
+    [p, tidyProfile(p, store.profiles[p])])) }, result.settings);
+  try {
+    storage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    return invalid("这台设备无法保存 AI 设置。");
+  }
+  return { ...result, store: next };
+}
+
+/** 保存一份扁平的设置：写进它自己那一格，别的格子保留原来存着的。 */
+export function saveSettings(storage, value) {
+  const checked = prepareSettings(value);
+  if (!checked.ok) return checked;
+  const r = saveStore(storage, withProfile(readStore(storage) ?? defaultStore(), checked.settings));
+  return r.ok ? { ok: true, settings: r.settings } : r;
 }
 
 function countDate(nowMs) {

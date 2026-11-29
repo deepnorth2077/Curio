@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   defaultSettings, editAddress, editKey, fillDeepSeek, incrementCount, prepareSettings,
   readCount, readSettings, saveSettings, serviceOrigin, switchPreset,
+  defaultStore, readStore, saveStore, activeSettings, withProfile, setActive,
 } from "../ai-settings.js";
 
 function memoryStorage() {
@@ -141,4 +142,57 @@ test("the answer counter restarts at UTC+8 midnight; reading never creates a rec
   }
   assert.equal(incrementCount({ getItem: () => null, setItem() { throw new Error("quota"); } }, after), null);
   assert.equal(storage.getItem("curio.ai"), null);
+});
+
+// 2026-11-29 第 4 稿：三种接法各存一份，单选只换正在用的那一格。
+test("点单选在三种接法之间来回切换，填过的密钥一样不丢", () => {
+  let store = defaultStore();
+  store = withProfile(store, editKey(activeSettings(store), "key-deepseek"));
+  store = setActive(store, "local");
+  store = withProfile(store, { ...activeSettings(store), model: "home-model" });
+  store = setActive(store, "relay");
+  store = withProfile(store, editKey(editAddress(activeSettings(store), "https://relay.example/v1"), "family-pass"));
+  store = setActive(store, "compatible");
+  assert.equal(activeSettings(store).key, "key-deepseek");
+  assert.equal(activeSettings(store, "relay").key, "family-pass");
+  assert.equal(activeSettings(store, "local").model, "home-model");
+});
+
+test("保存时三格都留着；读出来只给正在用的那一格，别格的密钥不会混进请求", () => {
+  const storage = memoryStorage();
+  let store = withProfile(defaultStore(), editKey(activeSettings(defaultStore()), "key-deepseek"));
+  store = setActive(store, "local");
+  store = withProfile(store, { ...activeSettings(store), model: "home-model" });
+  assert.equal(saveStore(storage, store).ok, true);
+  const active = readSettings(storage);
+  assert.equal(active.preset, "local");
+  assert.equal(active.key, "");
+  assert.deepEqual(active.extra, {});
+  assert.equal(readStore(storage).profiles.compatible.key, "key-deepseek");
+  assert.equal(prepareSettings(activeSettings(setActive(readStore(storage), "compatible"))).settings.key, "key-deepseek");
+});
+
+test("同一格里把地址改到别的服务，才清掉这一格的密钥", () => {
+  let store = withProfile(defaultStore(), editKey(activeSettings(defaultStore()), "key-deepseek"));
+  store = withProfile(store, editAddress(activeSettings(store), "https://other.example/v1"));
+  assert.equal(activeSettings(store).key, "");
+  store = withProfile(store, editAddress(activeSettings(store), "https://api.deepseek.com"));
+  assert.equal(activeSettings(store).key, "");
+});
+
+test("第 1 版的设置读进来放进自己那一格；坏掉的别格只去掉对不上的密钥", () => {
+  const storage = memoryStorage();
+  const v1 = editKey(defaultSettings(), "key-v1");
+  storage.setItem("curio.ai", JSON.stringify(v1));
+  const store = readStore(storage);
+  assert.equal(store.v, 2);
+  assert.equal(store.active, "compatible");
+  assert.equal(store.profiles.compatible.key, "key-v1");
+  assert.equal(store.profiles.relay.key, "");
+
+  const forged = { ...store, profiles: { ...store.profiles,
+    relay: { base_url: "https://b.example/v1", model: "curio", key: "stolen", key_origin: "https://a.example:443", extra: {} } } };
+  storage.setItem("curio.ai", JSON.stringify(forged));
+  assert.equal(readStore(storage).profiles.relay.key, "");
+  assert.equal(readStore(storage).profiles.compatible.key, "key-v1");
 });

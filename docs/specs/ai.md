@@ -1,6 +1,6 @@
 # 规格：外壳的 AI 接口 · 一种问法，三种接法，带上下文（#266，主线第 6a 步）
 
-- 状态：提议，第 3 稿，2026-11-29 补拼接细节（2026-11-28 Claude 起草；2026-11-29 按 Codex 审阅 12 条修订，见 `docs/reviews/pr-268.md`；同日 Luka 定：第一次设置预先填好 DeepSeek，家长页说明压到两行）
+- 状态：第 4 稿（2026-11-29 Luka 实测发现：点一下别的接法，填好的密钥就丢了；改为三种接法各存一份。此前：第 3 稿，补拼接细节；2026-11-28 Claude 起草；2026-11-29 按 Codex 审阅 12 条修订，见 `docs/reviews/pr-268.md`；同日 Luka 定：第一次设置预先填好 DeepSeek，家长页说明压到两行）
 - 依据：ADR-012（本规格的决定）、ADR-010（云上中转，部分被 ADR-012 取代）、AGENTS.md 原则 3、5、`docs/specs/relay.md`（中转第一段）、`docs/specs/backup.md`（备份包含什么）、`docs/specs/profile.md`（年级）、`docs/activity-contract.md`（`note_question`）、`docs/constellations/life-manual.md`（领航员的说话方式）
 - 实现任务：
   - **6a-1 外壳**：`app/ai-navigator.js`（提示词和上下文）、`app/ai-client.js`（问法和出错）、`app/ai-settings.js`（设置和计数），家长页「AI 领航员」卡片（设置、连通测试、试问台）。
@@ -74,22 +74,28 @@ const r = await ai.ask("tutor.ask", { question, context, history });
 
 存在 `localStorage`，和 `curio.theme`、`curio.muted` 是同一类：**设备界面偏好，不是学习事实**，不写学习事件，不进导出的备份包，不改变备份格式。**恢复备份时不读、不写、不清除这两项**（第 5 节）。
 
-- `curio.ai`：
+- `curio.ai`（第 2 版）：**三种接法各存一份**，单选只决定现在用哪一份。
 
   ```json
-  {"v": 1, "preset": "compatible", "base_url": "https://api.deepseek.com", "model": "deepseek-flash",
-   "key": "sk-…", "key_origin": "https://api.deepseek.com:443", "extra": {"thinking": {"type": "disabled"}},
-   "daily_calls": 30}
+  {"v": 2, "active": "compatible", "daily_calls": 30,
+   "profiles": {
+     "compatible": {"base_url": "https://api.deepseek.com", "model": "deepseek-flash", "key": "sk-…",
+                    "key_origin": "https://api.deepseek.com:443", "extra": {"thinking": {"type": "disabled"}}},
+     "local":      {"base_url": "http://localhost:11434/v1", "model": "qwen3:8b", "key": "", "key_origin": "http://localhost:11434", "extra": {}},
+     "relay":      {"base_url": "", "model": "curio", "key": "", "key_origin": "", "extra": {}}}}
   ```
 
-  - `preset`：`compatible`（直连兼容服务）、`local`（家里电脑上的模型）、`relay`（自己的 Curio 中转）之一，只决定家长页上默认填什么、提示什么。请求一律按 `base_url`、`model`、`key`、`extra` 发。
-  - `base_url`：去掉末尾的 `/`。请求发到 `<base_url>/chat/completions`。必须以 `https://` 或 `http://` 开头。
-  - `key`：密钥或家庭口令，可以为空字符串（本地模型）。为空时不带 `Authorization` 头。
-  - `key_origin`：保存这把密钥时 `base_url` 的**来源**，写成规范形式 `<协议>://<主机名小写>:<端口>`，端口没写时按协议补 443 或 80。
-  - `extra`：合并进请求体的额外字段，只能是对象。只有地址是 DeepSeek 的预填值（第一次设置时预先填好，或点「填入 DeepSeek」）时设成 `{"thinking": {"type": "disabled"}}`（不关思考，回答的 400 个 token 会被推理用完，回答变空），其他情况为 `{}`。家长页不让手改。
-  - `daily_calls`：1～200 的整数，默认 30。
+  - `active`：`compatible`（直连兼容服务）、`local`（家里电脑上的模型）、`relay`（自己的 Curio 中转）之一。**点单选只改 `active`，三份里填过的东西都不动**；点回来，原来填的地址、模型名、密钥都还在。
+  - 每一份的 `base_url`：去掉末尾的 `/`。请求发到 `<base_url>/chat/completions`。必须以 `https://` 或 `http://` 开头。
+  - `key`：这一份的密钥或家庭口令，可以为空字符串（本地模型）。为空时不带 `Authorization` 头。**只随这一份自己的地址发出**，不会被别的接法用到。
+  - `key_origin`：保存这把密钥时这一份 `base_url` 的**来源**，写成规范形式 `<协议>://<主机名小写>:<端口>`，端口没写时按协议补 443 或 80。
+  - `extra`：合并进请求体的额外字段，只能是对象。只有 `compatible` 这一份的地址是 DeepSeek 的预填值时设成 `{"thinking": {"type": "disabled"}}`（不关思考，回答的 400 个 token 会被推理用完，回答变空），其他情况为 `{}`。家长页不让手改。
+  - `daily_calls`：1～200 的整数，默认 30，三份共用。
+  - 保存时，正在用的那一份必须合格（同下面的规则）；另外两份可以没填完，原样留着，但读和存的时候都会去掉和自己地址来源对不上的密钥、不该有的 `extra`。
+  - 读到第 1 版（只有一份，`v: 1`）：放进它自己那一格，另外两格用默认值，下次保存时写成第 2 版。
+  - 外壳发请求时只看正在用的那一份，拼成和以前一样的一组 `base_url`、`model`、`key`、`extra`。
 - **密钥和 `extra` 绑在来源上**（防止换了地址以后，旧密钥被发到新的服务）：
-  1. 保存、连通测试、试问、正式提问，每次发请求前都算一遍当前 `base_url` 的来源。和 `key_origin` 不同时，**这次请求不带存着的密钥，也不带 `extra`**；家长页上密钥格清空，提示「服务地址换了，请重新填密钥」。
+  1. 这条规则管的是**同一份里改地址**。保存、连通测试、试问、正式提问，每次发请求前都算一遍这一份 `base_url` 的来源。和 `key_origin` 不同时，**这次请求不带存着的密钥，也不带 `extra`**；家长页上密钥格清空，提示「服务地址换了，请重新填密钥」。
   2. 家长页表单里还没保存的地址也一样：只有在这个表单里、针对这个来源新填的密钥才会被用来测试；存着的旧密钥只在来源相同时才用。
   3. 只改模型名、来源没变时，密钥和 `extra` 都保留。
   4. **带密钥的请求必须是 `https://`**。`http://` 的地址只能在密钥为空时使用（家里电脑上不设密钥的模型）；填了密钥又用 `http://`，保存和测试都拦下，提示「带密钥只能用 https 地址」。
@@ -103,7 +109,7 @@ const r = await ai.ask("tutor.ask", { question, context, history });
   | `local` | 家里电脑上的模型 | `http://localhost:11434/v1`（Ollama 的默认地址） | 空，家长填 | 可以空着 | 见第 9 节的前提条件 |
   | `relay` | 自己部署的 Curio 中转 | 空，家长填中转地址加 `/v1` | `curio`（中转忽略它，用自己设置里的模型） | 家庭口令 | 中转要先升级到有新入口的版本（6a-2） |
 
-  「还没设置」时，卡片默认选中「直连兼容服务」、地址和模型名已经填好 DeepSeek、带上它的 `extra`，家长只要粘贴密钥。换接法时，只把还没改过的格子换成新接法的默认值；家长改过的格子不动。密钥格按上面的来源规则处理。
+  「还没设置」时，卡片默认选中「直连兼容服务」、地址和模型名已经填好 DeepSeek、带上它的 `extra`，家长只要粘贴密钥。换接法时，家长页显示那一份自己存着的内容（没填过的就是上表的默认值）。
 
 ### 4. 上下文
 
@@ -310,7 +316,7 @@ Authorization: Bearer <key>          （没有可用的密钥时不带，见第 
 | `buildMessages({question, age_band, context, history})` 对黄金向量 | 领航员说明、上下文段每一行的有无和措辞、揭晓规则二选一、历史只取 3 轮、`null` 上下文 | 模型实际怎么答 |
 | 外壳的上下文拼装函数：给定知识点卡、发布包里的活动、一串事件、舰长资料和入口（活动里 / 星球页） → 年龄段和上下文对象 | 年龄段取自资料、没有年级时才用默认；同一颗星从两个入口得到同一个 `exploration` 和 `progress`；`progress` 和 `init` 一致；`wrong_guesses` 只来自 `item.answered`、去重、上限、跳过卡片里没有的 id；`lens` 选对；不带不该带的字段 | 界面 |
 | `client.ask(settings, messages, {fetch, now, storage})` + 假 `fetch` | 请求地址、头、请求体（`extra` 只在来源相符时合并、空密钥不带头）、来源规则、https 规则、大小限制和去掉最早一轮、超时、第 6 节每一种出错的翻译（含中转的各个错误码和 `Retry-After`）、计数只在成功时加一、日期按 UTC+8 切换 | 真实网络、跨域 |
-| `settings` 读写 + 假 `storage` | 坏 JSON、未知版本、字段不合格都当作「还没设置」；换接法只换没改过的格子 | — |
+| `settings` 读写 + 假 `storage` | 坏 JSON、未知版本、字段不合格都当作「还没设置」；三种接法来回切换、保存再读出，各份的密钥都在，且只随自己的地址发出；第 1 版读进来放进自己那一格 | — |
 | 备份：照正常流程导出，用测试恢复密钥解密、按文件头解压，检查全部明文 | 学习记录在里面；假密钥、假地址、`curio.ai`、`curio.ai.count` 都不在里面 | — |
 | 恢复：干净的设备、和已有 AI 设置的设备，各恢复一次；再试一次失败和一次取消 | 干净设备显示「还没设置」；已有设置的设备设置不变；失败和取消不动设置 | — |
 | 从生成的网站（`_site/`）打开家长页 | 三个 AI 文件都被发布、能加载 | — |
