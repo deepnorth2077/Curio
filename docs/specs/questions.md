@@ -50,6 +50,7 @@
 | `text.erased` | 无 | learner、caregiver | 不变。这一步不用它删问答。 |
 
 - `question_id` 是 `q_<ULID>`（`events.md` 第 1 节的 ID 表里已经有）。
+- **`question.answered` 的 actor 和 `model` 必须配对**（2026-11-29 写验收测试时定）：actor 是 system 时，id 只能是 `sys:navigator`，而且必须带 `model`；actor 是 caregiver 时不能带 `model`；learner 不能回答。`model` 的长度按 Unicode 码点算。
 - `question.asked` 不再支持 `attachment_id`（拍照提问不在这一步，以后要用再加回来）。
 - **三处校验一起改，用同一组正反样例**：`schemas/event.schema.json`、`kernel/js/validate.js`、`tools/backup_ref.py` 里的事件检查。现在的 schema 还是旧形状（带 `attachment_id`、不认 payload `node_id`、`question.answered` 不认 system 和 `model`），6b-1 要一起改掉。
 - 「这个问题是从星球页提的」只有星球页的代码知道；校验只能管形状。星球页、活动里各自造事件，各自有测试。
@@ -74,7 +75,12 @@
   - `erased`：这个 `question_id` 有任何一条 `question.erased` 就是 `true`（不看是哪一条 `question.asked` 生效）。**问题被删，整条问答都算删了。**被删的问题仍然出现在 `questions` 里（`erased: true`），界面和上下文自己跳过它。
   - `question_text_ids`：这个问题**所有** `question.asked` 的 `text_id`（包括没生效的）。
 - `conflicts`：同一个 `question_id` 多条 `question.asked` 里没生效的；没有 `question.asked` 的回答。格式照 `events.md` 第 6.4 节其他投影。
-- 只有 `question.erased`、还没有 `question.asked` 的问题，也出现在 `questions` 里（`erased: true`，其余字段为空），这样以后才到的问法和回答一来就算删了。
+- 只有 `question.erased`、还没有 `question.asked` 的问题，也出现在 `questions` 里：`erased: true`，`asked_at`、`node_id`、`question_text_id`、`answer` 为 `null`，`question_text_ids` 为 `[]`，`answer_text_ids` 照列。排在所有有提问的问题后面，按 `question_id` 排序。
+- **既没有 `question.asked`、也没有 `question.erased` 的悬空回答**：不出现在 `questions` 里，只进 `conflicts`（`erasedTextIds` 仍然看得见它）。
+- `conflicts` 每项 `{event_id, reason}`，`reason` 只有两种：`duplicate_ask`（同一个问题多条 `question.asked` 里没生效的）、`dangling_answer`（没有 `question.asked` 的回答）。按事件排序键排列。
+- `question_text_ids`、`answer_text_ids` 按对应事件的排序键排列。
+- 家长答的回答，`answer.model` 为 `null`。
+- 内核导出 `projectQuestions(events, learnerId)` 和 `erasedTextIds(events, learnerId)`（返回 `Set`），都在 `kernel/js/questions.js`。
 - **投影不读文字**（`events.md` 第 4.3 节）。
 
 ### 4. 提问和回答的流程
