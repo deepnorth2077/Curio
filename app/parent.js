@@ -353,7 +353,12 @@ function createAiCard(env) {
   const maskedOf = (st) => Object.fromEntries(Object.entries(st.profiles).map(([p, prof]) => [p, !!savedStore && !!prof.key]));
   const maskedBy = maskedOf(store);
   let masked = maskedBy[draft.preset];
-  const keep = (next) => { draft = next; store = withProfile(store, next); };
+  // 这张卡片里真改过的格子；保存时只把它们盖到存储里最新的那份上（另一个标签页刚存的不会被冲掉）。
+  const dirty = new Set();
+  let dailyDirty = false;
+  // 点了「更换」但还没输入新密钥：原来的密钥照旧留着。
+  const replacing = {};
+  const keep = (next) => { dirty.add(next.preset); draft = next; store = withProfile(store, next); };
   let history = [];
   let conversationVersion = 0;
   let settingsVersion = 0;
@@ -463,7 +468,8 @@ function createAiCard(env) {
     model.value = draft.model;
     limit.value = draft.daily_calls;
     key.hidden = masked;
-    key.value = masked ? "" : draft.key;
+    key.value = masked || replacing[draft.preset] ? "" : draft.key;
+    key.placeholder = replacing[draft.preset] ? "输入新的密钥；不输入就保留原来的" : "";
     get("aiMaskedKey").hidden = !masked;
     get("aiKeySuffix").textContent = masked ? (draft.key.length > 4 ? `已保存，末 4 位 ${draft.key.slice(-4)}` : "已保存") : "";
     get("aiKeyLabel").textContent = draft.preset === "relay" ? "家庭口令" : "密钥";
@@ -478,6 +484,7 @@ function createAiCard(env) {
     if (draft.base_url !== next.base_url || draft.preset !== next.preset) clearChat();
     if (serviceOrigin(draft.base_url) !== serviceOrigin(next.base_url)) {
       masked = false;
+      replacing[next.preset] = false;
       key.value = "";
       keyNotice.hidden = false;
       keyNotice.textContent = "服务地址换了，请重新填密钥";
@@ -490,7 +497,7 @@ function createAiCard(env) {
     onDetailsEdit();
     masked = false;
     maskedBy[draft.preset] = false;
-    keep(editKey(draft, ""));
+    replacing[draft.preset] = true;
     drawFields();
     key.focus();
   }
@@ -521,9 +528,11 @@ function createAiCard(env) {
     if (!masked && !draft.key) get("aiKeySuffix").textContent = "";
   };
   model.oninput = () => { keep({ ...draft, model: model.value }); onDetailsEdit(); };
-  limit.oninput = () => { keep({ ...draft, daily_calls: limit.valueAsNumber }); onDetailsEdit(); };
+  limit.oninput = () => { dailyDirty = true; keep({ ...draft, daily_calls: limit.valueAsNumber }); onDetailsEdit(); };
   get("aiReplace").onclick = replaceKey;
   key.oninput = () => {
+    if (replacing[draft.preset] && !key.value) return;
+    replacing[draft.preset] = false;
     keep(editKey(draft, key.value));
     if (key.value) keyNotice.hidden = true;
     onDetailsEdit();
@@ -531,8 +540,16 @@ function createAiCard(env) {
   get("aiSettings").onsubmit = (e) => {
     e.preventDefault();
     if (!canWrite()) return;
-    const r = saveStore(storage, store);
+    // 以存储里最新的为底，只盖上这张卡片改过的格子和正在用的那一格。
+    const fresh = readStore(storage) ?? defaultStore();
+    const profiles = { ...fresh.profiles };
+    for (const p of new Set([...dirty, store.active])) profiles[p] = store.profiles[p];
+    const merged = { ...fresh, active: store.active, profiles, daily_calls: dailyDirty ? store.daily_calls : fresh.daily_calls };
+    const r = saveStore(storage, merged);
     if (!r.ok) { settingsStatus.textContent = r.message; return; }
+    dirty.clear();
+    dailyDirty = false;
+    for (const p of Object.keys(replacing)) replacing[p] = false;
     store = r.store;
     draft = activeSettings(store);
     for (const [p, prof] of Object.entries(store.profiles)) maskedBy[p] = !!prof.key;
@@ -610,10 +627,13 @@ function createAiCard(env) {
   }
   get("aiTest").onclick = () => request(true);
   get("aiTrial").onsubmit = (e) => { e.preventDefault(); request(false); };
-  settingsStatus.textContent = saved ? "" : "还没设置 AI 领航员。";
+  settingsStatus.textContent = savedStore ? "" : "还没设置 AI 领航员。";
   drawFields();
   return { card, refresh, dispose() { clearChat(); onDetailsEdit(); } };
 }
+
+/** 只给测试用：不经过整个家长页，直接造出 AI 卡片。 */
+export const createAiCardForTest = createAiCard;
 
 /** 「舰长资料」一块。 @param {Env} env @param {boolean} clean */
 function profileCardHtml(env, clean) {

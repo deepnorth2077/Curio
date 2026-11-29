@@ -96,8 +96,9 @@ export function prepareSettings(value) {
   const key = sameOrigin ? value.key : "";
   if (key && url.protocol !== "https:") return invalid("带密钥只能用 https 地址");
 
+  // extra 只属于「直连兼容服务」那一格；别的接法一律不带（迁移、保存、读取三处结果一致）。
   let extra = {};
-  if (sameOrigin && Object.keys(value.extra).length) {
+  if (sameOrigin && value.preset === "compatible" && Object.keys(value.extra).length) {
     const thinking = value.extra.thinking;
     if (base_url !== PRESETS.compatible.base_url || Object.keys(value.extra).length !== 1 ||
         !isObject(thinking) || Object.keys(thinking).length !== 1 || thinking.type !== "disabled") {
@@ -180,6 +181,9 @@ function toStore(raw) {
     return withProfile(defaultStore(), checked.settings);
   }
   if (raw.v !== 2 || !Object.hasOwn(PRESETS, raw.active) || !isObject(raw.profiles)) return null;
+  // 正在用的那一格必须是存下来的完整一份，不能拿默认值顶上（否则会悄悄变成 DeepSeek）。
+  const own = raw.profiles[raw.active];
+  if (!isObject(own) || !PROFILE_FIELDS.every((f) => f === "extra" ? isObject(own.extra) : typeof own[f] === "string")) return null;
   const store = { v: 2, active: raw.active, daily_calls: raw.daily_calls,
     profiles: Object.fromEntries(Object.keys(PRESETS).map((p) => [p, tidyProfile(p, raw.profiles[p])])) };
   return prepareSettings(activeSettings(store)).ok ? store : null;

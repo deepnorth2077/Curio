@@ -196,3 +196,22 @@ test("第 1 版的设置读进来放进自己那一格；坏掉的别格只去�
   assert.equal(readStore(storage).profiles.relay.key, "");
   assert.equal(readStore(storage).profiles.compatible.key, "key-v1");
 });
+
+test("第 2 版里缺了正在用的那一格：当作还没设置，不悄悄换成 DeepSeek", () => {
+  const storage = memoryStorage();
+  storage.setItem("curio.ai", JSON.stringify({ v: 2, active: "compatible", profiles: {}, daily_calls: 30 }));
+  assert.equal(readSettings(storage), null);
+  storage.setItem("curio.ai", JSON.stringify({ v: 2, active: "relay", daily_calls: 30,
+    profiles: { relay: { base_url: "https://relay.example/v1", model: "curio" } } }));
+  assert.equal(readSettings(storage), null);
+});
+
+test("中转那一格就算地址是 DeepSeek，也不带 extra：迁移、保存、再读，结果一样", () => {
+  const storage = memoryStorage();
+  const v1 = { ...editKey(defaultSettings(), "pass"), preset: "relay" };
+  storage.setItem("curio.ai", JSON.stringify(v1));
+  const first = readSettings(storage);
+  assert.deepEqual(first.extra, {});
+  assert.equal(saveStore(storage, readStore(storage)).ok, true);
+  assert.deepEqual(readSettings(storage).extra, {});
+});
