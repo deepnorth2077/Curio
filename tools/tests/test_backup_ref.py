@@ -148,8 +148,26 @@ FIX_NONE = {"salt": bytes(range(16)), "nonce_prefix": bytes(range(0xA0, 0xA7))}
 FIX_GZIP = {"salt": bytes(range(0x10, 0x20)), "nonce_prefix": bytes(range(0xB0, 0xB7))}
 
 
+def write_v1(snapshot, *, created_at, app_commit):
+    """/1 明文文档：永久样例文件和所有 /1 读取向量的输入。参考实现对没有 texts 的快照照旧写 /1；
+    这里再断言一遍第一行，免得参考实现以后改了默认而这些输入悄悄变掉。"""
+    assert "texts" not in snapshot
+    doc = B.write_manifest_doc(snapshot, created_at=created_at, app_commit=app_commit)
+    assert doc.startswith(b'{"schema":"backup-manifest/1",'), doc[:40]
+    return doc
+
+
+def write_v2(snapshot, *, created_at, app_commit):
+    """/2 明文文档：外壳现在写的就是这个（规格 questions.md 第 8 节）。向量里存的快照没有 texts 键，
+    写的时候按「没有文字」补一个空数组。"""
+    assert "texts" not in snapshot
+    doc = B.write_manifest_doc({**snapshot, "texts": []}, created_at=created_at, app_commit=app_commit)
+    assert doc.startswith(b'{"schema":"backup-manifest/2",'), doc[:40]
+    return doc
+
+
 def fixture_doc():
-    return B.write_manifest_doc(fixture_snapshot(), created_at=FIX_CREATED, app_commit=FIX_COMMIT)
+    return write_v1(fixture_snapshot(), created_at=FIX_CREATED, app_commit=FIX_COMMIT)
 
 
 def fixture_file(kind):
@@ -281,7 +299,12 @@ def key_vectors():
 
 # ================================================================ backup-file.json
 def min_doc(commit="275c460"):
-    return B.write_manifest_doc(empty_snapshot(), created_at=T0, app_commit=commit)
+    """最小的 /1 文档（只有清单和 end）。文件层向量和 /1 读取向量都用它，字节永远不变。"""
+    return write_v1(empty_snapshot(), created_at=T0, app_commit=commit)
+
+
+def min_doc_v2(commit="275c460"):
+    return write_v2(empty_snapshot(), created_at=T0, app_commit=commit)
 
 
 def manifest_doc_with(first_line_obj, rest=b""):
@@ -511,31 +534,32 @@ def file_vectors():
 
     # ---- build（buildBackup：第 7 节）
     for name, snap, now, comp, why in [
-        ("empty_none", empty_snapshot(), T0, "none", "空的存储、none、random 给全零：文件和 files.min 逐字节相同；文件名按 UTC+8：10:30Z → 18:30"),
+        ("empty_none", empty_snapshot(), T0, "none", "空的存储、none、random 给全零：写 /2（和 files.min 的 /1 明文只差清单行的 schema 和 counts.text，文件不再相同）；文件名按 UTC+8：10:30Z → 18:30"),
         ("fixture_none_midnight", fixture_snapshot(), "2026-11-13T16:30:00.000Z", "none", "设备 B 的存储；16:30Z 是本地次日 00:30，文件名 curio-backup-20261114-0030.curio"),
         ("fixture_gzip", fixture_snapshot(), T0, "gzip", "gzip 不要求逐字节，测试只解开比明文"),
     ]:
-        doc = B.write_manifest_doc(snap, created_at=now, app_commit="275c460")
-        r = B.build_backup(snap, digits=KEY, now=now, random=lambda n: bytes(n), app_commit="275c460", compression=comp, iterations=600000, chunk_size=64)
+        doc = write_v2(snap, created_at=now, app_commit="275c460")
+        r = B.build_backup({**snap, "texts": []}, digits=KEY, now=now, random=lambda n: bytes(n), app_commit="275c460", compression=comp, iterations=600000, chunk_size=64)
         assert r["ok"]
         case = {"name": name, "snapshot": snap, "now": now, "appCommit": "275c460", "compression": comp, "iterations": 600000,
                 "chunkSize": 64, "random": "zeros", "expect": {"ok": True, "fileName": r["fileName"], "doc_hex": hx(doc)}, "why": why}
         if comp == "none":
             case["expect"]["hex"] = hx(r["bytes"])
         if name == "empty_none":
-            assert r["bytes"] == fmin
+            assert r["bytes"] == B.encode_backup(min_doc_v2(), digits=KEY, created_at=T0, salt=ZERO16, nonce_prefix=ZERO7, iterations=600000, chunk_size=64)
+            assert r["bytes"] != fmin, "外壳写 /2，和 files.min（/1）不再相同"
         out["build"].append(case)
     snap = fixture_snapshot()
-    r = B.build_backup(snap, digits=KEY, now=T0, random=lambda n: bytes(n), app_commit="275c460", compression="none")
+    r = B.build_backup({**snap, "texts": []}, digits=KEY, now=T0, random=lambda n: bytes(n), app_commit="275c460", compression="none")
     d = B.decode_backup(r["bytes"], KEY)
     assert d["header"]["iterations"] == 600000 and d["header"]["chunk_size"] == 1048576
     out["build"].append({"name": "defaults", "snapshot": snap, "now": T0, "appCommit": "275c460", "compression": "none", "random": "zeros",
-                         "expect": {"ok": True, "fileName": r["fileName"], "doc_hex": hx(B.write_manifest_doc(snap, created_at=T0, app_commit="275c460")),
+                         "expect": {"ok": True, "fileName": r["fileName"], "doc_hex": hx(write_v2(snap, created_at=T0, app_commit="275c460")),
                                     "header": {"iterations": 600000, "chunk_size": 1048576}},
                          "why": "不传 iterations、chunkSize：写的程序 v1 固定写 600000 和 1048576（3.1）"})
     bad = fixture_snapshot()
     bad["inbox"].append('{"x":"\ud800"}')
-    assert B.build_backup(bad, digits=KEY, now=T0, random=lambda n: bytes(n), app_commit="275c460", compression="none") == {"ok": False, "error": "self_check"}
+    assert B.build_backup({**bad, "texts": []}, digits=KEY, now=T0, random=lambda n: bytes(n), app_commit="275c460", compression="none") == {"ok": False, "error": "self_check"}
     out["build"].append({"name": "lone_surrogate", "snapshot": bad, "now": T0, "appCommit": "275c460", "compression": "none", "random": "zeros",
                          "iterations": 600000, "chunkSize": 64, "expect": {"ok": False, "error": "self_check"},
                          "why": "3.7 末条：原文里有单独的代理项 U+D800，写的程序停下，「备份没做成」。错误代码按 backup-api.md 只有 self_check（歧义 7）"})
@@ -549,13 +573,14 @@ def manifest_vectors():
            "header": H, "write": [], "read": []}
 
     def w(name, snap, why, created=T0, commit="275c460"):
-        doc = B.write_manifest_doc(snap, created_at=created, app_commit=commit)
+        doc = write_v2(snap, created_at=created, app_commit=commit)
         out["write"].append({"name": name, "snapshot": snap, "createdAt": created, "appCommit": commit, "expect_hex": hx(doc), "why": why})
         return doc
 
-    w("empty", empty_snapshot(), "只有清单和 end 两行；lines = 1；sha256 是清单那一行（含 \\n）的 SHA-256 = ec81a6f7…（pr-129 第 2 轮）")
-    fdoc = w("fixture", fixture_snapshot(), "设备 B：收件表按到达顺序（含冲突原文 X' 和带换行的 E1 原文）；收据按 event_id 码点排序、键按 event_id, recorded_at, source, batch_id 写；"
-             "导入记录键按 5.3 的顺序；archive 里的收据也按收据的键顺序；counts = 10/9/1/1/1，lines = 23")
+    w("empty", empty_snapshot(), "只有清单和 end 两行；lines = 1；写 /2，counts 六个键（text 为 0）；sha256 是清单那一行（含 \\n）的 SHA-256（手算见 test_end_line_by_hand_v2）")
+    w("fixture", fixture_snapshot(), "设备 B：收件表按到达顺序（含冲突原文 X' 和带换行的 E1 原文）；收据按 event_id 码点排序、键按 event_id, recorded_at, source, batch_id 写；"
+             "导入记录键按 5.3 的顺序；archive 里的收据也按收据的键顺序；counts = 10/9/1/1/1/0（text 为 0），lines = 23")
+    fdoc = write_v1(fixture_snapshot(), created_at=T0, app_commit="275c460")  # 读取向量的输入：/1 的字节一个不改
     esc = empty_snapshot()
     esc["inbox"] = ["\x00\x01\x08\x0c\n\r\t\x1f\x7f\u2028\u2029 中文 🚀 \"q\" \\ /"]
     w("escapes", esc, "3.7：只转义 \" \\ 和 U+0000～U+001F：\\b \\f \\n \\r \\t 用短写法，其余 \\u00xx 小写；U+007F、U+2028、U+2029、中文、emoji、/ 原样（JSON.stringify 的行为）")
@@ -616,8 +641,8 @@ def manifest_vectors():
     rd("corrupt_bad_utf8_before_version", manifest_doc_with({"schema": "backup-manifest/9"}, b"\xff\n"), "corrupt", "3.8：第 9 步在第 10 步之前，清单是 /9 也先看 UTF-8")
     # 第 10 步
     rd("update_manifest9", manifest_doc_with({"schema": "backup-manifest/9", "created_at": T0}, b"garbage\n"), "update", "3.8 第 10 步（规格测试表）")
-    rd("update_manifest2_no_newline", B.line({"schema": "backup-manifest/2"})[:-1], "update", "3.8 第 10 步：第一行就是整个文档（没有 \\n）也照样看 schema")
-    rd("update_missing_schema", manifest_doc_with({"created_at": T0}), "update", "歧义 3：第一行是 JSON 对象而 schema 不是 backup-manifest/1（这里没有 schema）→ 第 10 步")
+    rd("update_manifest3_no_newline", B.line({"schema": "backup-manifest/3"})[:-1], "update", "3.8 第 10 步：第一行就是整个文档（没有 \\n）也照样看 schema；/3 是还不认识的版本（/1、/2 都认，questions.md 第 8 节）")
+    rd("update_missing_schema", manifest_doc_with({"created_at": T0}), "update", "歧义 3：第一行是 JSON 对象而 schema 不是 backup-manifest/1 或 /2（这里没有 schema）→ 第 10 步")
     rd("corrupt_first_line_not_json", b"not json\n" + min_doc(), "corrupt", "歧义 3：第一行解析不出 JSON 对象，看不出版本，按第 11 步「坏了」")
     rd("corrupt_first_line_array", b'["backup-manifest/9"]\n', "corrupt", "歧义 3：第一行是数组，不是对象 →「坏了」")
     rd("corrupt_empty", b"", "corrupt", "歧义 3：空文档")
@@ -700,7 +725,7 @@ def header_for(created=T0, salt=ZERO16):
 
 def backup_of(snap, created=T0, salt=ZERO16, commit="275c460"):
     """从一台设备的存储做一份备份，再按 readBackup 读出来：恢复计划拿到的就是这个。"""
-    doc = B.write_manifest_doc(snap, created_at=created, app_commit=commit)
+    doc = write_v1(snap, created_at=created, app_commit=commit)
     r = B.read_manifest_doc(doc, {"created_at": created})
     assert r["ok"], r
     return {"header": header_for(created, salt), "backup": {k: r[k] for k in ("manifest", *B.COUNT_KEYS)}}
@@ -1040,7 +1065,7 @@ class TestFile(unittest.TestCase):
         for c in self.v["build"]:
             with self.subTest(c["name"]):
                 kw = {k: c[k2] for k, k2 in (("iterations", "iterations"), ("chunk_size", "chunkSize")) if k2 in c}
-                r = B.build_backup(c["snapshot"], digits=KEY, now=c["now"], random=lambda n: bytes(n), app_commit=c["appCommit"], compression=c["compression"], **kw)
+                r = B.build_backup({**c["snapshot"], "texts": []}, digits=KEY, now=c["now"], random=lambda n: bytes(n), app_commit=c["appCommit"], compression=c["compression"], **kw)
                 if not c["expect"]["ok"]:
                     self.assertEqual(r, c["expect"])
                     continue
@@ -1111,7 +1136,7 @@ class TestManifest(unittest.TestCase):
     def test_write(self):
         for c in load("backup-manifest.json")["write"]:
             with self.subTest(c["name"]):
-                self.assertEqual(hx(B.write_manifest_doc(c["snapshot"], created_at=c["createdAt"], app_commit=c["appCommit"])), c["expect_hex"], c["why"])
+                self.assertEqual(hx(write_v2(c["snapshot"], created_at=c["createdAt"], app_commit=c["appCommit"])), c["expect_hex"], c["why"])
 
     def test_read(self):
         v = load("backup-manifest.json")
@@ -1144,6 +1169,25 @@ class TestManifest(unittest.TestCase):
         first, end = doc.split(b"\n")[:2]
         self.assertEqual(json.loads(end), {"t": "end", "lines": 1, "sha256": hashlib.sha256(first + b"\n").hexdigest()})
         self.assertEqual(json.loads(end)["sha256"], "ec81a6f7475b330b42e02d247c175df40f399af4a06fde4156929264178e26b1")
+
+    def test_end_line_by_hand_v2(self):
+        """/2 的空文档手算（questions.md 第 8 节）：清单行的键按 schema, created_at, learner_id, device_id, app_commit, counts 的顺序，
+        counts 的键按 inbox, receipt, import, archive, release, text 的顺序；lines = 1 + 0 = 1；sha256 是清单那一行（含 \\n）的 SHA-256。"""
+        first = ('{"schema":"backup-manifest/2","created_at":"2026-11-13T10:30:00.000Z","learner_id":"lrn_01JC4Y0000000000000000000A",'
+                 '"device_id":"dev_01JC4Y0000000000000000000B","app_commit":"275c460",'
+                 '"counts":{"inbox":0,"receipt":0,"import":0,"archive":0,"release":0,"text":0}}\n').encode()
+        c = [x for x in load("backup-manifest.json")["write"] if x["name"] == "empty"][0]
+        want = first + ('{"t":"end","lines":1,"sha256":"%s"}\n' % hashlib.sha256(first).hexdigest()).encode()
+        self.assertEqual(hexb(c["expect_hex"]), want)
+        self.assertEqual(hexb(c["expect_hex"]), min_doc_v2())
+
+    def test_v1_reads_as_no_texts(self):
+        """规格第 8 节：/1 当作没有文字；/2 带 text 键。"""
+        r = B.read_manifest_doc(min_doc(), {"created_at": T0})
+        self.assertEqual((r["ok"], r["manifest"]["schema"], r["texts"]), (True, "backup-manifest/1", []))
+        r = B.read_manifest_doc(min_doc_v2(), {"created_at": T0})
+        self.assertEqual((r["ok"], r["manifest"]["schema"], r["texts"]), (True, "backup-manifest/2", []))
+        self.assertEqual(r["manifest"]["counts"]["text"], 0)
 
 
 class TestRestorePlan(unittest.TestCase):
