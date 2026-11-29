@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { buildBackup, decodeBackup, readBackup } from "../backup.js";
-import { readQuestions } from "../questions.js";
+import { askQuestion, readQuestions } from "../questions.js";
+import { openSession } from "../session.js";
+import { replayInbox } from "../../kernel/js/log.js";
+import { CONTENT, STAR, fakeAi, makeDeps, seededStore } from "./question-kit.js";
 import { planRestore } from "../restore.js";
 import { defaultSettings, defaultStore, prepareSettings, readSettings, readStore } from "../ai-settings.js";
 
@@ -18,6 +21,34 @@ const decodePython = (path) => {
   assert.equal(r.status, 0, r.stderr?.toString());
   return r.stdout;
 };
+
+test("提问时空的 node_id 表示没有星球", async (t) => {
+  for (const [name, source] of [["普通提问", {}], ["活动内提问", { content: CONTENT }]]) {
+    await t.test(name, async () => {
+      const store = seededStore();
+      const deps = makeDeps({ ai: fakeAi() });
+      const session = await openSession(store, deps);
+      const result = await askQuestion(session, deps, { question: "为什么？", node_id: null, ...source });
+
+      const { inbox } = await store.snapshot();
+      assert.deepEqual(replayInbox(inbox).quarantined(), []);
+      assert.equal(result.ok, true);
+      const asked = session.log.events().filter((e) => e.verb === "question.asked");
+      assert.equal(asked.length, 1);
+      assert.equal(Object.hasOwn(asked[0].payload, "node_id"), false);
+      assert.deepEqual(asked[0].content, source.content);
+    });
+  }
+
+  await t.test("活动和星球同时指定时拒绝写入", async () => {
+    const store = seededStore();
+    const deps = makeDeps({ ai: fakeAi() });
+    const session = await openSession(store, deps);
+    const result = await askQuestion(session, deps, { question: "为什么？", content: CONTENT, node_id: STAR });
+    assert.deepEqual(result, { ok: false, error: "bad_request" });
+    assert.deepEqual((await store.snapshot()).inbox, []);
+  });
+});
 
 for (const version of [1, 2]) {
   for (const kind of ["none", "gzip"]) {

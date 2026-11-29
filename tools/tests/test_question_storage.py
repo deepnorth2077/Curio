@@ -1,4 +1,7 @@
-"""6b-1 的真实 IndexedDB 验收。安装走查用的 Playwright 和 Chromium 后可单独运行本文件。"""
+"""6b-1 实现者的真实 IndexedDB 测试。独立验收测试见 app/test/questions-*.test.js 等文件。
+
+安装走查用的 Playwright 和 Chromium 后可单独运行本文件。
+"""
 import copy
 import importlib.util
 import json

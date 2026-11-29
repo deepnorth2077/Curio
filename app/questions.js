@@ -28,10 +28,12 @@ export function readQuestions(snapshot) {
 /** 写问题的事务成功后才发请求。写入失败会 reject，调用方可以保留原输入。 */
 export async function askQuestion(session, deps, { question, content, node_id, context }) {
   const text = questionText(question);
-  if (!text || (content && node_id !== undefined)) return { ok: false, error: "bad_request" };
+  if (!text || (content && node_id != null)) return { ok: false, error: "bad_request" };
   const question_id = deps.ids.question();
+  const payload = { question_id };
+  if (node_id != null) payload.node_id = node_id;
   const actor = { type: "learner", id: session.identity.learner_id };
-  await saveTextEvent(session, deps, "question.asked", actor, { question_id, node_id }, content, text);
+  await saveTextEvent(session, deps, "question.asked", actor, payload, content, text);
   return retryQuestion(session, deps, { question_id, context });
 }
 
