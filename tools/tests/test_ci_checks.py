@@ -282,7 +282,8 @@ class TestBranches(Base):
         # 6b-1 的验收测试只能在 arch/ 改；实现者自己的测试文件不受保护（PR #276 审核）
         for p in ["app/test/store-v3.test.js", "app/test/backup-v2.test.js", "app/test/ai-busy.test.js", "app/test/question-kit.js",
                   "app/test/questions-flow.test.js", "app/test/questions-restore.test.js", "app/test/questions-fixtures.test.js",
-                  "kernel/test/questions.test.js", "kernel/test/question-verbs.fixtures.json"]:
+                  "app/test/store-upgrade.test.js", "kernel/test/questions.test.js", "kernel/test/question-verbs.test.js",
+                  "kernel/test/question-verbs.fixtures.json"]:
             self.assertTrue(ci_checks.match(p, ci_checks.PROTECTED), p)
         for p in ["app/test/question-storage.browser.js", "app/test/question-backup.test.js", "app/test/questions.js"]:
             self.assertFalse(ci_checks.match(p, ci_checks.PROTECTED), p)

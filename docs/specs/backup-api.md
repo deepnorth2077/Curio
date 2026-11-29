@@ -44,7 +44,8 @@ export async function decodeBackup(file, digits, {maxPlain} = {})
 export async function writeManifestDoc(snapshot, {createdAt, appCommit}) /* → Uint8Array（要算 end 行的 SHA-256，所以是异步的） */;
 // 第 4 节的读和全部检查（3.8 第 9～11 步）。header 是 decodeBackup 给的文件头（核对 created_at）
 export async function readManifestDoc(doc, header)
-  /* → {ok:true, manifest, inbox:[raw], receipt:[obj], import:[obj], archive:[{kind, v}], release:[raw]}
+  /* → {ok:true, manifest, inbox:[raw], receipt:[obj], import:[obj], archive:[{kind, v}], release:[raw], texts:[privateText]}
+     （/1 的 texts 是 []；/2 的 texts 按 text_id 排序，见 questions.md 第 8 节）
      | {ok:false, error:"corrupt"|"update"} */;
 
 // 第 7 节：做备份并自检。random(n) 给 n 个随机字节；now 是 UTC 时间字符串
@@ -52,7 +53,7 @@ export async function buildBackup(snapshot, {digits, now, random, appCommit, com
   /* → {ok:true, bytes, fileName /* curio-backup-YYYYMMDD-HHMM.curio，本地时间 UTC+8 */} | {ok:false, error:"self_check"} */;
 // 3.8 第 1～11 步合起来：输入框原文 → 结果
 export async function readBackup(file, keyInput, {maxPlain} = {})
-  /* → {ok:true, header, backup: {manifest, inbox, receipt, import, archive, release}} | {ok:false, error} */;
+  /* → {ok:true, header, backup: {manifest, inbox, receipt, import, archive, release, texts}} | {ok:false, error} */;
 
 // 第 8 节：被接收事件的 event_id 列表 → 8 位小写十六进制
 export async function fingerprint(eventIds) /* → "3fa9c021" */;
@@ -71,6 +72,7 @@ export async function buildExport(acceptedRaws, {exportedAt, learnerId}) /* → 
   imports: [importRecord, …],      // 任意顺序；写清单时按 batch_id 码点排序
   archive: [{kind: "receipt"|"import", v}, …], // 存入顺序
   releases: [{release_id, raw}, …], // 任意顺序；写清单时按 release_id 码点排序
+  texts: [privateText, …],         // 存储第 3 版（questions.md 第 1 节）：private-text/1，按 text_id 排序；写清单时先去掉被删问题的文字
   recoveryKey: {digits, confirmed_at} | null,
   restoring: marker | null,
 }

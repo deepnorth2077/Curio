@@ -26,22 +26,13 @@ jobs:
         run: |
           pip install --quiet -r tools/requirements-walk.txt
           python -m playwright install --with-deps chromium
-      - name: 检查脚本自测
+      - name: 检查脚本自测（真浏览器的存储测试不能被跳过）
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
-          set -o pipefail
-          python -m unittest discover -s tools/tests -v 2>&1 | tee "$RUNNER_TEMP/unittest.log"
-      - name: 真浏览器的存储测试不能被跳过
-        run: |
-          # 这些测试类用 skipUnless(playwright)：本地没装时跳过，CI 里装了，一条都不能跳过。
-          log="$RUNNER_TEMP/unittest.log"
-          if grep -E "\(test_(question_storage|walks)\..*\) \.\.\. skipped" "$log"; then
-            echo "真浏览器的测试被跳过了：CI 里必须真跑"; exit 1
-          fi
-          if [ -f tools/tests/test_question_storage.py ] && ! grep -qE "\(test_question_storage\.QuestionStorage\..*\) \.\.\. ok$" "$log"; then
-            echo "没看到 test_question_storage.QuestionStorage 通过的记录"; exit 1
-          fi
+          # 读 unittest 的结果对象核对：test_question_storage、test_walks 一条都不能跳过，QuestionStorage 至少要有通过的
+          python tools/unittest_guard.py --must-run test_question_storage --must-run test_walks \
+            --must-pass test_question_storage.QuestionStorage
       - name: 检查这个 PR
         env:
           BASE_REF: ${{ github.base_ref }}
