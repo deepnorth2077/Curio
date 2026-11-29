@@ -120,73 +120,154 @@ function readJson(storage, key) {
   }
 }
 
-/* ---------- 三种接法各存一份（ai.md 第 3 节，2026-11-29 第 4 稿） ----------
- * curio.ai 第 2 版：{v: 2, active, profiles: {compatible, local, relay}, daily_calls}。
- * 每份 profile 是 {base_url, model, key, key_origin, extra}。单选只换 active，不改任何一份。
- * 第 1 版（只有一份）读进来时放进它自己那一格，其余两格用默认值。 */
+/* ---------- 配置列表（ai.md 第 3 节，第 5 稿，Luka 2026-11-29 定） ----------
+ * curio.ai 第 2 版：{v: 2, active: "<id>", daily_calls, configs: [{id, name, kind, base_url, model, key, key_origin, extra}]}。
+ * 家长可以存最多 10 份配置，起名字，点一下切换。kind 是 compatible / local / relay，只决定提示和 extra。
+ * 第 1 版（只有一份）读进来变成列表里的第一份。外壳发请求时只看正在用的那一份，拼成和第 1 版一样的扁平设置。 */
 
-const PROFILE_FIELDS = ["base_url", "model", "key", "key_origin", "extra"];
+export const MAX_CONFIGS = 10;
+const CONFIG_FIELDS = ["base_url", "model", "key", "key_origin", "extra"];
 
-function defaultProfile(preset) {
-  const { preset: _p, v: _v, daily_calls: _d, ...profile } = defaultSettings(preset);
-  return profile;
+/** 新增时可选的模板。 */
+export const TEMPLATES = {
+  deepseek: { kind: "compatible", name: "DeepSeek", base_url: "https://api.deepseek.com", model: "deepseek-flash" },
+  other: { kind: "compatible", name: "别家服务", base_url: "", model: "" },
+  local: { kind: "local", name: "家里电脑", base_url: "http://localhost:11434/v1", model: "" },
+  relay: { kind: "relay", name: "Curio 中转", base_url: "", model: "curio" },
+};
+
+function cleanName(name, fallback) {
+  const text = typeof name === "string" ? name.trim() : "";
+  return text ? Array.from(text).slice(0, 20).join("") : fallback;
 }
 
+function nextId(configs) {
+  const used = new Set(configs.map((c) => c.id));
+  for (let n = 1; ; n++) if (!used.has("c" + n)) return "c" + n;
+}
+
+/** 按模板造一份新配置（还没存）。 */
+export function newConfig(configs, template = "deepseek") {
+  const t = TEMPLATES[template] ?? TEMPLATES.deepseek;
+  const isDeepSeek = template === "deepseek";
+  return { id: nextId(configs), name: t.name, kind: t.kind, base_url: t.base_url, model: t.model,
+    key: "", key_origin: serviceOrigin(t.base_url), extra: isDeepSeek ? deepSeekExtra() : {} };
+}
+
+/** 空设备上的样子：一份 DeepSeek，还没填密钥。 */
 export function defaultStore() {
-  return { v: 2, active: "compatible", daily_calls: 30,
-    profiles: Object.fromEntries(Object.keys(PRESETS).map((p) => [p, defaultProfile(p)])) };
+  const first = newConfig([], "deepseek");
+  return { v: 2, active: first.id, daily_calls: 30, configs: [first] };
 }
 
-function pickProfile(value) {
-  return Object.fromEntries(PROFILE_FIELDS.map((f) => [f, value[f]]));
+export function findConfig(store, id = store.active) {
+  return store.configs.find((c) => c.id === id) ?? null;
 }
 
-/** 把某一格的内容拼成第 1 版那种扁平的设置，交给 prepareSettings 和请求。 */
-export function activeSettings(store, preset = store.active) {
-  return { v: 1, preset, ...store.profiles[preset], daily_calls: store.daily_calls };
+/** 某一份拼成第 1 版那种扁平的设置，交给 prepareSettings 和请求。 */
+export function activeSettings(store, id = store.active) {
+  const c = findConfig(store, id);
+  return c ? { v: 1, preset: c.kind, base_url: c.base_url, model: c.model, key: c.key,
+    key_origin: c.key_origin, extra: c.extra, daily_calls: store.daily_calls } : null;
 }
 
-/** 把扁平的设置写回它自己那一格，active 跟着它。 */
-export function withProfile(store, flat) {
-  return { ...store, active: flat.preset, daily_calls: flat.daily_calls,
-    profiles: { ...store.profiles, [flat.preset]: pickProfile(flat) } };
+/** 把扁平的设置写回那一份（名字、id 不变）。 */
+export function withConfig(store, id, flat) {
+  return { ...store, configs: store.configs.map((c) => c.id !== id ? c : {
+    ...c, kind: flat.preset, ...Object.fromEntries(CONFIG_FIELDS.map((f) => [f, flat[f]])) }) };
 }
 
-/** 只换正在用的那一格，三份内容都不动。 */
-export function setActive(store, preset) {
-  return Object.hasOwn(PRESETS, preset) ? { ...store, active: preset } : store;
+export function setActive(store, id) {
+  return findConfig(store, id) ? { ...store, active: id } : store;
 }
 
-/** 没在用的那几格可能没填完，照样保留；只去掉和自己地址对不上的密钥和 extra。 */
-function tidyProfile(preset, profile) {
-  const base = defaultProfile(preset);
-  if (!isObject(profile)) return base;
-  const out = { ...base };
-  for (const f of ["base_url", "model", "key"]) if (typeof profile[f] === "string") out[f] = profile[f];
+export function renameConfig(store, id, name) {
+  return { ...store, configs: store.configs.map((c) => c.id === id ? { ...c, name } : c) };
+}
+
+/** 加一份并切到它；到了上限就原样返回。 */
+export function addConfig(store, config) {
+  if (store.configs.length >= MAX_CONFIGS) return store;
+  return { ...store, configs: [...store.configs, config], active: config.id };
+}
+
+/** 复制一份：地址没变，密钥一起带过去。 */
+export function copyConfig(store, id = store.active) {
+  const c = findConfig(store, id);
+  if (!c || store.configs.length >= MAX_CONFIGS) return store;
+  return addConfig(store, { ...c, id: nextId(store.configs), name: cleanName(c.name + " 副本", "副本") });
+}
+
+export function deleteConfig(store, id = store.active) {
+  const configs = store.configs.filter((c) => c.id !== id);
+  const active = store.active === id ? (configs[0]?.id ?? null) : store.active;
+  return { ...store, configs, active };
+}
+
+/**
+ * 在一份里改地址：这一份有密钥、而新地址的来源不同时，**原来那一份原样留着**，
+ * 自动另存成新的一份（密钥为空），并切到新的那份。没有密钥时就地改。
+ * 返回 {store, forked}；已经存满 10 份时不改，返回 blocked: true。
+ */
+export function editConfigAddress(store, id, base_url) {
+  const c = findConfig(store, id);
+  if (!c) return { store, forked: false };
+  const flat = activeSettings(store, id);
+  const sameOrigin = serviceOrigin(base_url) && serviceOrigin(base_url) === c.key_origin;
+  if (c.key && !sameOrigin && store.configs.length >= MAX_CONFIGS) return { store, forked: false, blocked: true };
+  if (c.key && !sameOrigin) {
+    const fork = { ...c, id: nextId(store.configs), name: cleanName(c.name + " 新地址", "新配置"), key: "", extra: {} };
+    const next = addConfig(store, fork);
+    return { store: withConfig(next, fork.id, editAddress({ ...flat, key: "", extra: {} }, base_url)), forked: true };
+  }
+  return { store: withConfig(store, id, editAddress(flat, base_url)), forked: false };
+}
+
+/** 没在用的那几份：只整理，不拒绝（可以没填完）；去掉和自己地址对不上的密钥、不该有的 extra。 */
+function tidyConfig(raw, index) {
+  if (!isObject(raw)) return null;
+  const kind = Object.hasOwn(PRESETS, raw.kind) ? raw.kind : "compatible";
+  const out = { id: typeof raw.id === "string" && /^c\d{1,3}$/.test(raw.id) ? raw.id : "c" + (index + 1),
+    name: cleanName(raw.name, "配置 " + (index + 1)), kind, base_url: "", model: "", key: "", key_origin: "", extra: {} };
+  for (const f of ["base_url", "model", "key"]) if (typeof raw[f] === "string") out[f] = raw[f];
   const origin = serviceOrigin(out.base_url);
   out.key_origin = origin;
-  if (profile.key_origin !== origin || (out.key && !out.base_url.trim().toLowerCase().startsWith("https://"))) out.key = "";
+  if (raw.key_origin !== origin || (out.key && !out.base_url.trim().toLowerCase().startsWith("https://"))) out.key = "";
   const deepSeek = serviceUrl(out.base_url)?.href.replace(/\/+$/, "") === PRESETS.compatible.base_url;
-  out.extra = preset === "compatible" && deepSeek && profile.key_origin === origin && isObject(profile.extra) &&
-    profile.extra.thinking?.type === "disabled" ? deepSeekExtra() : {};
+  out.extra = kind === "compatible" && deepSeek && raw.key_origin === origin && isObject(raw.extra) &&
+    raw.extra.thinking?.type === "disabled" ? deepSeekExtra() : {};
   return out;
 }
 
-/** 读出来的任何东西都整理成第 2 版；读不懂就是 null（「还没设置」）。 */
+/** 正在用的那一份按原样严格检查（不先整理），和保存时的检查一致。 */
+function strictActive(raw, daily_calls) {
+  if (!isObject(raw) || !CONFIG_FIELDS.every((f) => f === "extra" ? isObject(raw.extra) : typeof raw[f] === "string")) return false;
+  const checked = prepareSettings({ v: 1, preset: raw.kind, base_url: raw.base_url, model: raw.model, key: raw.key,
+    key_origin: raw.key_origin, extra: raw.extra, daily_calls });
+  return checked.ok && checked.settings.key === raw.key && JSON.stringify(checked.settings.extra) === JSON.stringify(raw.extra);
+}
+
+/** 读出来的任何东西都整理成第 2 版；读不懂、或者正在用的那一份不合格，就是 null（「还没设置」）。 */
 function toStore(raw) {
   if (!isObject(raw)) return null;
   if (raw.v === 1) {
     const checked = prepareSettings(raw);
     if (!checked.ok) return null;
-    return withProfile(defaultStore(), checked.settings);
+    const t = checked.settings;
+    const isDeepSeek = t.preset === "compatible" && t.base_url === PRESETS.compatible.base_url;
+    const name = isDeepSeek ? "DeepSeek" : { compatible: "别家服务", local: "家里电脑", relay: "Curio 中转" }[t.preset];
+    const c = { id: "c1", name, kind: t.preset, base_url: t.base_url, model: t.model, key: t.key, key_origin: t.key_origin, extra: t.extra };
+    return { v: 2, active: "c1", daily_calls: t.daily_calls, configs: [c] };
   }
-  if (raw.v !== 2 || !Object.hasOwn(PRESETS, raw.active) || !isObject(raw.profiles)) return null;
-  // 正在用的那一格必须是存下来的完整一份，不能拿默认值顶上（否则会悄悄变成 DeepSeek）。
-  const own = raw.profiles[raw.active];
-  if (!isObject(own) || !PROFILE_FIELDS.every((f) => f === "extra" ? isObject(own.extra) : typeof own[f] === "string")) return null;
-  const store = { v: 2, active: raw.active, daily_calls: raw.daily_calls,
-    profiles: Object.fromEntries(Object.keys(PRESETS).map((p) => [p, tidyProfile(p, raw.profiles[p])])) };
-  return prepareSettings(activeSettings(store)).ok ? store : null;
+  if (raw.v !== 2 || !Array.isArray(raw.configs) || raw.configs.length > MAX_CONFIGS) return null;
+  const activeRaw = raw.configs.find((c) => isObject(c) && c.id === raw.active);
+  if (!strictActive(activeRaw, raw.daily_calls)) return null;
+  const configs = [];
+  raw.configs.forEach((c, i) => {
+    const t = tidyConfig(c, i);
+    if (t && !configs.some((x) => x.id === t.id)) configs.push(t);
+  });
+  return { v: 2, active: raw.active, daily_calls: raw.daily_calls, configs };
 }
 
 export function readStore(storage) {
@@ -198,12 +279,18 @@ export function readSettings(storage) {
   return store ? prepareSettings(activeSettings(store)).settings : null;
 }
 
-/** 保存整份：正在用的那一格必须合格，另外几格原样（整理过）留着。 */
+/** 保存整份：正在用的那一份必须合格，别的整理后留着；最多 10 份。 */
 export function saveStore(storage, store) {
-  const result = prepareSettings(activeSettings(store));
+  const flat = activeSettings(store);
+  if (!flat) return invalid("请先选一份配置。");
+  const result = prepareSettings(flat);
   if (!result.ok) return result;
-  const next = withProfile({ ...store, profiles: Object.fromEntries(Object.keys(PRESETS).map((p) =>
-    [p, tidyProfile(p, store.profiles[p])])) }, result.settings);
+  if (store.configs.length > MAX_CONFIGS) return invalid(`最多存 ${MAX_CONFIGS} 份配置。`);
+  const configs = store.configs.map((c, i) => c.id === store.active
+    ? { ...c, name: cleanName(c.name, "配置 " + (i + 1)), kind: result.settings.preset,
+        ...Object.fromEntries(CONFIG_FIELDS.map((f) => [f, result.settings[f]])) }
+    : tidyConfig(c, i));
+  const next = { v: 2, active: store.active, daily_calls: result.settings.daily_calls, configs };
   try {
     storage.setItem(SETTINGS_KEY, JSON.stringify(next));
   } catch {
@@ -212,11 +299,16 @@ export function saveStore(storage, store) {
   return { ...result, store: next };
 }
 
-/** 保存一份扁平的设置：写进它自己那一格，别的格子保留原来存着的。 */
+/** 保存一份扁平的设置：写进正在用的那一份（没有就新增一份），别的配置保留。 */
 export function saveSettings(storage, value) {
   const checked = prepareSettings(value);
   if (!checked.ok) return checked;
-  const r = saveStore(storage, withProfile(readStore(storage) ?? defaultStore(), checked.settings));
+  let store = readStore(storage);
+  if (!store) {
+    store = defaultStore();
+  }
+  store = withConfig({ ...store, daily_calls: checked.settings.daily_calls }, store.active, checked.settings);
+  const r = saveStore(storage, store);
   return r.ok ? { ok: true, settings: r.settings } : r;
 }
 
