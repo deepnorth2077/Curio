@@ -11,6 +11,7 @@ export const ASK_TEXT = Object.freeze({
   placeholder: "想问什么？打一句话",
   thinking: "领航员正在想……",
   saveFailed: "没存上，再点一次。",
+  answerFailed: "回答没存上。",
   refresh: "记录没存好，请刷新页面。",
   keepHint: "问题先存着，等会儿可以在信号站点「再问一次」。",
   readonly: "请在正在用的那个窗口里问",
@@ -82,45 +83,63 @@ export function qaHtml(q, { retry = false, notice = "", del = null, compact = fa
 }
 
 /**
- * 提问的状态机：一次只问一个（规格第 4 节第 3 条），草稿和提示按「位置」记（一颗星的面板、信号站的一条）。
+ * 提问的状态机：一次只问一个（规格第 4 节第 3 条），草稿和提示按「位置」记（一颗星的面板、活动旁边、信号站的一条）。
  * 存取全部交给 questions.js；这里只决定显示什么。
+ * - 点「问领航员」时草稿就清掉，那一句挪到「正在等」里显示；之后输入框里新打的字不受这一问结束的影响。
+ * - 问题没存上：字放回输入框（框里已经有新打的字时不覆盖），提示「没存上，再点一次」。
+ * - 问题存上了、回答没存上或问 AI 失败：不让孩子重新提问（会多出一条同样的问题），提示去信号站「再问一次」。
+ * - 家长删掉一个问题：forget(question_id) 立刻清掉这一问「正在等」的显示（迟到的回答由提交器丢掉，6b-1）。
  * @param {{
  *   session: () => any,                    拿着写锁的会话；没有时不能问
  *   canAsk: () => boolean,                 现在能不能写（只读窗口、失锁、正在恢复时为 false）
  *   deps: () => {ids: any, now: () => string, getSettings: () => any, ai: any},
  *   contextFor: (nodeId: string|null, where: string) => {age_band: string, context: any},
  *   onChange: () => void,                  状态变了，调用方重画
+ *   onSaved?: () => void,                  这一问结束（存下了问题或回答），通知别的窗口重读
  * }} o
  */
 export function createAsker(o) {
   let pending = 0;                         // 在等的问题（存或问 AI），大于 0 时各处的提问按钮置灰
   /** @type {Map<string, string>} */ const drafts = new Map();
   /** @type {Map<string, string>} */ const notices = new Map();
-  /** @type {Map<string, string>} */ const waiting = new Map(); // 位置 → 正在等的那句问题（面板上先显示出来）
+  /** @type {Map<string, {text: string, qid: () => string|null}>} */ const waiting = new Map();
 
-  function depsWithAge(age_band) {
+  /** 给这一问用的 deps：带上年龄段；记下生成的 question_id（删除时按它清掉「正在等」）。 */
+  function depsFor(age_band, onId) {
     const d = o.deps();
-    return { ...d, ai: { ask: (cap, input) => d.ai.ask(cap, { ...input, age_band }) } };
+    const make = d.ids.question;
+    return { ...d, ids: { ...d.ids, question: () => { const id = make(); onId(id); return id; } },
+      ai: { ask: (cap, input) => d.ai.ask(cap, { ...input, age_band }) } };
   }
-  function finish(key, r) {
-    if (r.ok) { notices.delete(key); drafts.delete(key); return; }
-    if (!r.question_id) { notices.set(key, childErrorMessage(r)); return; } // 没存（问题为空或太长）：字留着
-    drafts.delete(key);                    // 问题已经存着
-    if (r.error === "erased") notices.delete(key);
-    else notices.set(key, `${childErrorMessage(r)}${ASK_TEXT.keepHint}`);
-  }
-  function failed(key, e) {
-    console.error(e);
-    notices.set(key, e instanceof FrozenError || e?.name === "LockLostError" ? ASK_TEXT.refresh : ASK_TEXT.saveFailed);
-  }
-  async function run(key, shown, job) {
+  const saved = (qid) => !!qid && !!o.session()?.log.events().some((e) => e.verb === "question.asked" && e.payload.question_id === qid);
+  const frozen = (e) => e instanceof FrozenError || e?.name === "LockLostError";
+  const putBack = (key, text) => { if (text && !drafts.get(key)) drafts.set(key, text); };
+
+  async function run(key, text, qidOf, job) {
     pending++;
-    waiting.set(key, shown);
+    waiting.set(key, { text, qid: qidOf });
     notices.delete(key);
     o.onChange();
-    try { finish(key, await job()); }
-    catch (e) { failed(key, e); }
-    finally { pending--; waiting.delete(key); o.onChange(); }
+    let wrote = false;
+    try {
+      const r = await job();
+      wrote = !!r.question_id;
+      if (r.ok) notices.delete(key);
+      else if (!r.question_id) { putBack(key, text); notices.set(key, childErrorMessage(r)); } // 没存（为空或太长）
+      else if (r.error === "erased") notices.delete(key);
+      else notices.set(key, `${childErrorMessage(r)}${ASK_TEXT.keepHint}`);
+    } catch (e) {
+      console.error(e);
+      const qid = qidOf();
+      if (frozen(e)) { notices.set(key, ASK_TEXT.refresh); if (!saved(qid)) putBack(key, text); }
+      else if (saved(qid)) { wrote = true; notices.set(key, `${ASK_TEXT.answerFailed}${ASK_TEXT.keepHint}`); }
+      else { putBack(key, text); notices.set(key, ASK_TEXT.saveFailed); }
+    } finally {
+      pending--;
+      waiting.delete(key);
+      o.onChange();
+      if (wrote) o.onSaved?.();
+    }
   }
 
   return {
@@ -128,7 +147,13 @@ export function createAsker(o) {
     draft: (key) => drafts.get(key) ?? "",
     setDraft: (key, text) => { if (text) drafts.set(key, text); else drafts.delete(key); },
     notice: (key) => notices.get(key) ?? "",
-    waiting: (key) => waiting.get(key) ?? null,
+    waiting: (key) => waiting.get(key)?.text ?? null,
+    /** 家长删掉了这个问题：「正在等」的显示和信号站这一条的提示都清掉。 */
+    forget(qid) {
+      let changed = notices.delete("q:" + qid);
+      for (const [key, w] of waiting) if (w.qid() === qid) { waiting.delete(key); changed = true; }
+      if (changed) o.onChange();
+    },
     /**
      * 提一个新问题。fromModule：动手探索里模块发来的（孩子在模块里已经点了「发送」，按钮不归外壳管），
      * 正在等别的问题时照样先存，问 AI 回 busy，提示「先存着」（规格第 4 节第 3、5 条）。
@@ -137,15 +162,17 @@ export function createAsker(o) {
       if (!o.canAsk() || !o.session()) { notices.set(key, ASK_TEXT.readonly); o.onChange(); return; }
       if (!fromModule && pending > 0) return;
       const { age_band, context } = o.contextFor(node_id ?? content?.node_id ?? null, where);
-      if (!fromModule) drafts.set(key, text);
-      await run(key, text.trim(), () => askQuestion(o.session(), depsWithAge(age_band), { question: text, content, node_id, context }));
+      if (drafts.get(key)?.trim() === text.trim()) drafts.delete(key);
+      let qid = /** @type {string|null} */ (null);
+      const deps = depsFor(age_band, (id) => { qid = id; });
+      await run(key, text.trim(), () => qid, () => askQuestion(o.session(), deps, { question: text, content, node_id, context }));
     },
     /** 再问一次：用存着的那条问题（同一个 question_id），不新建（规格第 4 节第 6 条）。 */
     async retry(key, { question_id, node_id, question_text }) {
       if (!o.canAsk() || !o.session()) { notices.set(key, ASK_TEXT.readonly); o.onChange(); return; }
       if (pending > 0) return;
       const { age_band, context } = o.contextFor(node_id ?? null, "star");
-      await run(key, question_text ?? "", () => retryQuestion(o.session(), depsWithAge(age_band), { question_id, context }));
+      await run(key, question_text ?? "", () => question_id, () => retryQuestion(o.session(), depsFor(age_band, () => {}), { question_id, context }));
     },
   };
 }

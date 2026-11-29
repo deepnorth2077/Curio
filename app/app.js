@@ -7,7 +7,7 @@ import { projectMastery, groupAttempts } from "../kernel/js/mastery.js";
 import { createUlid } from "../kernel/js/ulid.js";
 import { startQuiz, step, DEFAULT_FEEDBACK } from "../engine/js/quiz.js";
 import { openStore } from "./store.js";
-import { openSession, localReceipt, assemble, guardDeps, LockLostError, submitNavigatorChoice } from "./session.js";
+import { openSession, localReceipt, assemble, guardDeps, LockLostError, submitNavigatorChoice, stableSource } from "./session.js";
 import { projectNavigator } from "../kernel/js/navigator.js";
 import { NAVIGATOR_FACES, checkNavigatorSvg, innerSvg, shownNavigator } from "./navigator.js";
 import { FrozenError } from "./commit.js";
@@ -18,7 +18,7 @@ import { buildChart, nodeProgress, overviewSvg, placeChartLabels, animateOvervie
 import { metroLayout, metroSvg, metroScroll, metroCardsHtml, LINE_NAME } from "./metro.js";
 import { aliasIndex, treeHtml, searchPoints, noteHtml } from "./explorer.js";
 import { renderParent, resetParent, leaveParent, abandonUnfinished, isClean, needsDot, TEXT as PTEXT,
-  refreshProfile, currentGradeOf, needsProfileHint, PROFILE_TEXT } from "./parent.js";
+  refreshProfile, currentGradeOf, needsProfileHint, PROFILE_TEXT, refreshRecords } from "./parent.js";
 import { Sfx } from "./sfx.js";
 import { resolvePalette } from "./theme.js";
 import { createAi } from "./ai-client.js";
@@ -387,7 +387,7 @@ const app = {
   /** 首页是星图还是知识地铁（#233）：URL 的 #metro 记住它；从星、站进去的活动退出来回到这里 */ home: /** @type {"chart"|"metro"} */ ("chart"),
   /** 地铁上只看哪一条线（点左边的线名），null 是全部 */ metroLine: /** @type {string|null} */ (null),
   /** 知识地铁的显示方式（照原型 metroMode）：线路图或图鉴标本墙 */ metroMode: /** @type {"lines"|"cards"} */ ("lines"),
-  exploration: /** @type {null|{host: ReturnType<typeof mountExploration>|null, leaving: Promise<boolean>|null, failed:boolean, ask: null|{key: string, nodeId: string}}} */ (null),
+  exploration: /** @type {null|{host: ReturnType<typeof mountExploration>|null, leaving: Promise<boolean>|null, failed:boolean, ask: null|{key: string, nodeId: string, content: object}}} */ (null),
   view: /** @type {"chart"|"quiz"|"exploration"|"parent"|"pick"|"signals"} */ ("chart"),
   /** 领航员（docs/specs/navigators.md 第 3～5 节）：生效的选择（投影 navigator/1，还没选是 null）和显示的那位（发布包里没有领航员时是 null） */
   navChosen: /** @type {string|null} */ (null),
@@ -418,9 +418,10 @@ export function currentGrade(nowMs) {
 /** 拿着写锁、可以写存储（「上次恢复没做完」时也拿着锁，只是不能开始挑战）。 */
 const holdsLock = () => (app.mode === "writable" || app.mode === "unfinished") && !app.lockLost;
 
-/** 给家长页的外壳接口。 */
+/** 给家长页的外壳接口。ai：和孩子提问共用一个入口，一次只问一个，设备每天的上限不会被两边同时突破（#278 审查第 3 条）。 */
 const parentEnv = () => ({
-  app, main: $("#main"), esc, now, holdsLock,
+  app, main: $("#main"), esc, now, holdsLock, ai: shellAi,
+  forgetQuestion: (qid) => asker.forget(qid), notifyQuestions: () => broadcastQuestions(),
   ids: guardDeps({ ids, now }, () => app.lockLost).ids,
   newBatchId: () => "imp_" + ulid(Date.now(), rand10()),
   reload: (toParent) => { if (toParent) location.hash = "#parent"; location.reload(); },
@@ -442,7 +443,19 @@ const asker = createAsker({
     nowMs: Date.now(), where,
   }),
   onChange: () => refreshAsk(),
+  onSaved: () => broadcastQuestions(),
 });
+/**
+ * 别的窗口（只读窗口、另一个标签页）也开着信号站或问答记录时：这边存下问答或家长删掉一条以后告诉它们重新读，
+ * 删掉的不会留在别的窗口里（#278 审查第 1 条）。只传「有变化」，不传内容。
+ */
+// 频道在 boot() 里才开：模块顶层开着的频道会让 Node 里导入 app.js 的测试一直不退出
+let questionChannel = /** @type {BroadcastChannel|null} */ (null);
+function openQuestionChannel() {
+  try { questionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("curio.questions") : null; } catch { questionChannel = null; }
+  questionChannel?.addEventListener("message", () => refreshAsk());
+}
+function broadcastQuestions() { try { questionChannel?.postMessage("changed"); } catch { /* 不支持就算了：重新打开时照样从存储读 */ } }
 /** 现在不能问时的一句话（只读窗口写「请在正在用的那个窗口里问」，规格第 4 节第 7 条）。 */
 const whyCantAsk = () => (app.mode === "readonly" || app.lockLost ? ASK_TEXT.readonly : whyCantStart());
 const canAskNow = () => app.mode === "writable" && !!app.session && !app.lockLost;
@@ -458,6 +471,7 @@ let askGen = 0;
 function refreshAsk() {
   if (app.view === "signals") renderSignals();
   else if (app.view === "exploration") fillExploreAsk();
+  else if (app.view === "parent") refreshRecords(); // 回答到了、别的窗口删了：问答记录跟着更新，别的表单不动
   else if (app.view === "chart" && app.note) fillNoteAsk(app.note);
 }
 /** 把面板画进 slot；重画时孩子打的字由 asker 记着，焦点和光标放回原处。 */
@@ -488,10 +502,13 @@ async function fillExploreAsk() {
   const my = ++askGen;
   const items = await questionsNow().catch((e) => { console.error(e); return []; });
   if (my !== askGen || app.exploration !== run) return;
-  const { key, nodeId } = run.ask;
+  const { key, nodeId, content } = run.ask;
   side.hidden = false;
-  /** @type {HTMLElement} */ (side.querySelector(".askside-body")).innerHTML =
-    askPanelHtml({ key, title: "", items: recentFor(items, nodeId), asker, enabled: canAskNow(), why: whyCantAsk(), input: false });
+  // 模块里的问题没存上：外壳把那句话放回这里的输入框，孩子可以再点一次（#278 审查第 5 条）
+  const input = asker.draft(key) !== "";
+  paintAskPanel(/** @type {HTMLElement} */ (side.querySelector(".askside-body")),
+    askPanelHtml({ key, title: "", items: recentFor(items, nodeId), asker, enabled: canAskNow(), why: whyCantAsk(), input }), key,
+    (text) => asker.ask(key, { text, content, where: "activity" }));
 }
 
 /* ============================================================
@@ -620,6 +637,8 @@ let stopFloat = () => {};
 let chartWidth = 0;
 
 function renderChart() {
+  // 从信号站经知识索引打开一颗星：地址同步回首页，再点「信号站」才会触发 hashchange（#278 审查第 7 条）
+  if (location.hash === "#signals") { sigGen++; history.replaceState(null, "", app.home === "metro" ? "#metro" : "#chart"); }
   app.view = "chart";
   stopFloat();
   syncNav();
@@ -1467,7 +1486,7 @@ function openExploration(node, module) {
   const { manifest } = module;
   const session = app.session;
   const history = explorationProgress(session.log.events(), session.identity.learner_id, manifest.id, manifest);
-  const run = { host: null, leaving: null, failed:false, ask: /** @type {null|{key: string, nodeId: string}} */ (null) };
+  const run = { host: null, leaving: null, failed:false, ask: /** @type {null|{key: string, nodeId: string, content: object}} */ (null) };
   app.exploration = run;
   app.view = "exploration";
   $("#main").innerHTML = `<section class="exploration" aria-labelledby="exploreTitle">
@@ -1511,7 +1530,7 @@ function startExploration(run, node, manifest, html, session, history, { status,
       // 模块里点「我有个问题」（questions.md 第 4、5 节）：先存，再问；问答显示在 iframe 外面的面板里
       onQuestion(text) {
         if (app.exploration !== run) return;
-        run.ask = { key: "act:" + node.id, nodeId: node.id };
+        run.ask = { key: "act:" + node.id, nodeId: node.id, content };
         fillExploreAsk();
         asker.ask(run.ask.key, { text, content, where: "activity", fromModule: true });
       },
@@ -1616,7 +1635,7 @@ function startChallenge(node, def) {
 /**
  * 把当前意图组装成原始文字（只组装一次，重试用同一条，slice-1 规格 §184）。
  * device_seq 等提交器排到它时才填（#277）：等回答的提问可能正排在前面，先读 nextSeq 会和它撞号。
- * 组装以后 cur.raw 固定下来，「再试」交的是同一个 source，拿到的还是那一条原文。
+ * 「再试」交的是同一个 source（stableSource）：没存进去而序号已经过时时，同一个 event_id 按新序号重组（#278）。
  */
 function assembleCurrent() {
   const z = /** @type {any} */ (app.quiz), s = /** @type {any} */ (app.session), p = z.q.pending;
@@ -1625,19 +1644,18 @@ function assembleCurrent() {
   const occurred_at = now();
   if (p.verb === "attempt.started") z.startedMs = Date.now();
   const payload = p.verb === "attempt.completed" ? { duration_ms: Math.max(0, Math.round(Date.now() - z.startedMs)) } : p.payload;
-  const cur = { id: p.id, raw: /** @type {string|null} */ (null), receipt: localReceipt(event_id, now()), verb: p.verb, payload,
-    source: /** @type {(seq: number) => string} */ ((device_seq) => cur.raw ??= assemble({
-      event_id,
-      identity: s.identity,
-      device_seq,
-      occurred_at,
-      actor: { type: "learner", id: s.identity.learner_id },
-      verb: p.verb,
-      attempt_id: z.attempt_id,
-      content: z.content,
-      payload,
-    })) };
-  z.cur = cur;
+  const source = stableSource((device_seq) => assemble({
+    event_id,
+    identity: s.identity,
+    device_seq,
+    occurred_at,
+    actor: { type: "learner", id: s.identity.learner_id },
+    verb: p.verb,
+    attempt_id: z.attempt_id,
+    content: z.content,
+    payload,
+  }), event_id, s.log);
+  z.cur = { id: p.id, receipt: localReceipt(event_id, now()), verb: p.verb, payload, source };
   return z.cur;
 }
 
@@ -2166,6 +2184,7 @@ async function relock() {
    ============================================================ */
 async function boot() {
   window.addEventListener("pageshow", (e) => { if (e.persisted) lostLock(); });
+  openQuestionChannel();
   // 家长页用 #parent，浏览器的「返回」也能回到星图
   Sfx.setMuted(readMutedPref());
   applyPrefsUi();

@@ -244,3 +244,102 @@ test("提问在等存储时，动手探索记一站：两条都存下，序号�
   assert.deepEqual(evs.map((e) => e.verb), ["attempt.started", "question.asked", "sim.observed", "question.answered"]);
   assert.deepEqual(evs.map((e) => e.device_seq), [1, 2, 3, 4]);
 });
+
+/* ---------------- #278 审查的修复 ---------------- */
+
+test("审查第 6 条：等回答时输入框里新打的字，上一问结束时不被清掉", async () => {
+  const g = gate();
+  const h = await harness({ ai: fakeAi(() => g.promise) });
+  const key = "star:" + STAR;
+  h.asker.setDraft(key, "第一问");
+  const first = h.asker.ask(key, { text: "第一问", node_id: STAR, where: "star" });
+  await tick();
+  assert.equal(h.asker.draft(key), "", "点了「问领航员」，草稿就挪到「正在等」");
+  assert.equal(h.asker.waiting(key), "第一问");
+  h.asker.setDraft(key, "第二问还没发");
+  g.resolve({ ok: true, answer: "答" });
+  await first;
+  assert.equal(h.asker.draft(key), "第二问还没发");
+});
+
+test("审查第 4 条：问题存上了、回答没存上：不放回输入框，提示去信号站「再问一次」，问题只有一条", async () => {
+  const store = seededStore();
+  const h = await harness({ store });
+  store.failOn.commit = 2; // 第 1 笔（问题）成功，第 2 笔（回答）中止
+  const key = "star:" + STAR;
+  await h.asker.ask(key, { text: "存了问题", node_id: STAR, where: "star" });
+  assert.equal(h.asker.notice(key), ASK_TEXT.answerFailed + ASK_TEXT.keepHint);
+  assert.equal(h.asker.draft(key), "", "不引导孩子重新提问");
+  const items = readQuestions(await store.snapshot());
+  assert.equal(items.length, 1);
+  assert.equal(items[0].answer, null);
+});
+
+test("审查第 5 条：活动里模块送来的问题没存上：外壳把那句话放回输入框，可以再点一次", async () => {
+  const store = seededStore();
+  store.failOn.commit = 1;
+  const h = await harness({ store });
+  const key = "act:" + STAR;
+  await h.asker.ask(key, { text: "模块里的问题", content: CONTENT, where: "activity", fromModule: true });
+  assert.equal(h.asker.draft(key), "模块里的问题");
+  assert.equal(h.asker.notice(key), ASK_TEXT.saveFailed);
+  await h.asker.ask(key, { text: h.asker.draft(key), content: CONTENT, where: "activity" });
+  assert.equal(h.asker.draft(key), "");
+  assert.equal(readQuestions(await store.snapshot())[0].answer_text, "默认回答");
+});
+
+test("审查第 1 条：家长删掉正在等回答的问题：forget 立刻清掉「正在等」，迟到的回答不存", async () => {
+  const g = gate();
+  const h = await harness({ ai: fakeAi(() => g.promise) });
+  const key = "star:" + STAR;
+  const asking = h.asker.ask(key, { text: "等回答时被删", node_id: STAR, where: "star" });
+  await tick(); await tick();
+  const [q] = readQuestions(await h.store.snapshot());
+  const { erasedRaw, at } = await import("./question-kit.js");
+  await h.session.committer.submit(erasedRaw(7001, q.question_id, { seq: h.session.committer.nextSeq, at: at(7001) }), { event_id: "evt_" + String(7001).padStart(26, "0"), recorded_at: at(7001), source: "local" });
+  h.asker.forget(q.question_id);
+  assert.equal(h.asker.waiting(key), null, "等待区不再显示原文");
+  assert.equal(h.asker.draft(key), "", "输入框里也没有");
+  g.resolve({ ok: true, answer: "迟到的回答" });
+  await asking;
+  const snap = await h.store.snapshot();
+  assert.equal(ofVerb(snap, "question.answered").length, 0);
+  assert.equal(snap.texts.length, 0);
+  assert.equal(h.asker.notice(key), "");
+});
+
+test("审查第 2 条：挑战的事件第一次没存上，迟到的回答先存下，「再试」用同一个 event_id、新序号，不进隔离区", async () => {
+  const { stableSource, assemble, localReceipt } = await import("../session.js");
+  const store = seededStore();
+  const deps = makeDeps({ ai: fakeAi() });
+  const session = await openSession(store, deps);
+  const id = "evt_00000000000000000000000Q01";
+  const build = (device_seq) => assemble({ event_id: id, identity: session.identity, device_seq, occurred_at: "2026-11-29T10:00:00.000Z",
+    actor: { type: "learner", id: LRN }, verb: "attempt.started", attempt_id: "att_00000000000000000000000Q01",
+    content: { ...CONTENT, activity_id: "act.quiz.chromosome-intro-01", activity_kind: "quiz" }, payload: { mode: "first" } });
+  const source = stableSource(build, id, session.log);
+  store.failOn.commit = 1;
+  await assert.rejects(session.committer.submit(source, localReceipt(id, "2026-11-29T10:00:00.000Z")));
+  const firstRaw = source.raw();
+  assert.equal(JSON.parse(firstRaw).device_seq, 1);
+  // 这时一条提问（问题和回答）先存下，占了 1、2
+  const asker = createAsker({ session: () => session, canAsk: () => true, deps: () => deps, contextFor: () => ({ age_band: "G3-4", context: null }), onChange() {} });
+  await asker.ask("star:" + STAR, { text: "插进来的", node_id: STAR, where: "star" });
+  assert.equal(await session.committer.submit(source, localReceipt(id, "2026-11-29T10:00:00.000Z")), "accepted");
+  const evs = eventsOf(await store.snapshot());
+  assert.deepEqual(evs.map((e) => [e.verb, e.device_seq]), [["question.asked", 1], ["question.answered", 2], ["attempt.started", 3]]);
+  assert.equal(evs[2].event_id, id, "同一个 event_id");
+  assert.deepEqual(session.log.quarantined(), [], "没有原文进隔离区");
+  assert.equal(await session.committer.submit(source, localReceipt(id, "x")), "duplicate", "已经存下的：交出原来那条，按重复处理");
+});
+
+test("审查第 2 条：没有别的事件插进来时，「再试」交的还是同一条原文（slice-1 §184）", async () => {
+  const { stableSource } = await import("../session.js");
+  let builds = 0;
+  const log = { events: () => [] };
+  const source = stableSource((seq) => { builds++; return `raw-${seq}-${builds}`; }, "evt_x", log);
+  const a = source(5), b = source(5);
+  assert.equal(a, b);
+  assert.equal(builds, 1);
+  assert.equal(source(6), "raw-6-2", "序号过时、日志里没有它：重新组装");
+});

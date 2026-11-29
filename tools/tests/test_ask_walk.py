@@ -55,14 +55,24 @@ class AskWalk(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         URL = f"http://127.0.0.1:{srv.server_port}/app/"
 
-        sent, mode = [], {"v": "ok"}
+        sent, mode, held = [], {"v": "ok"}, []
         CORS = {"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS"}
+        def answer(route):
+            body = json.loads(route.request.post_data or "{}")
+            sent.append(body)
+            q = body["messages"][-1]["content"]
+            route.fulfill(status=200, headers={**CORS, "content-type": "application/json"},
+                          body=json.dumps({"choices": [{"message": {"content": f"答：{q[:12]}"}}]}))
+
         def fake_ai(route):
             req = route.request
             if req.method == "OPTIONS":
                 return route.fulfill(status=204, headers=CORS)
             if mode["v"] == "offline":
                 return route.abort("internetdisconnected")
+            if mode["v"] == "hold":  # 先不回答，等走查放行
+                held.append(route)
+                return None
             body = json.loads(req.post_data or "{}")
             sent.append(body)
             q = body["messages"][-1]["content"]
@@ -141,6 +151,12 @@ class AskWalk(unittest.TestCase):
             grp.locator("h2 a").click()
             pg.wait_for_selector("#notepane .askpanel", timeout=8000)
             check("点星球名回到那颗星的星球页", "染色体" in pg.locator("#noteTitle").inner_text(), pg.locator("#noteTitle").inner_text())
+            # 审查第 7 条：在信号站里经知识索引打开一颗星，再点「信号站」能回去
+            pg.click('.ribbon a[data-view="signals"]'); pg.wait_for_selector(".signals", timeout=8000)
+            open_star("染色体")
+            pg.click('.ribbon a[data-view="signals"]')
+            pg.wait_for_selector(".signals .sig-group", timeout=8000)
+            check("从信号站经索引开星球后，再点「信号站」能回去", pg.evaluate("location.hash") == "#signals")
 
             # 4. 动手探索（切分机，kit/2）里点「我有个问题」
             open_star("几分之一")
@@ -179,7 +195,33 @@ class AskWalk(unittest.TestCase):
             pg.wait_for_function("() => [...document.querySelectorAll('.signals .qa-a')].some(e => e.textContent.includes('答：断网时问一句'))", timeout=8000)
             check("再问一次：补上回答，问题没有变成两条", pg.locator(".signals .qa").count() == before and pg.locator(".signals [data-retry]").count() == 0)
 
-            # 6. 家长页删掉第一轮
+            # 审查第 3、8 条：孩子的问题在等回答时进家长页：试问台回 busy；回答到了，问答记录不用重进就更新
+            mode["v"] = "hold"
+            open_star("染色体")
+            pg.locator("#notepane .askpanel textarea").fill("等的时候家长也问")
+            pg.locator("#notepane [data-askgo]").click()
+            pg.wait_for_function("() => document.querySelector('#notepane .qa-a.thinking')", timeout=8000)
+            pg.click('.ribbon a[data-view="parent"]')
+            pg.wait_for_selector("#qaRecords .qa", timeout=8000)
+            check("回答没到时，问答记录写着「还没回答」",
+                  "还没回答" in pg.locator("#qaRecords .qa").filter(has_text="等的时候家长也问").inner_text())
+            pg.select_option("#aiStar", label=pg.locator("#aiStar option").filter(has_text="染色体").first.inner_text())
+            pg.fill("#aiQuestion", "家长试问")
+            pg.click("#aiAsk")
+            pg.wait_for_function("() => document.querySelector('#aiTrialStatus').textContent.includes('上一个问题还在等回答')", timeout=8000)
+            check("试问台和孩子共用一个入口：孩子在等时家长试问回 busy", len(held) == 1, f"发出去 {len(held)} 个请求")
+            mode["v"] = "ok"
+            for r in held:
+                answer(r)
+            held.clear()
+            pg.wait_for_function("() => [...document.querySelectorAll('#qaRecords .qa-a')].some(e => e.textContent.includes('答：等的时候家长也问'))", timeout=8000)
+            check("回答到了，问答记录不用重进就更新", True)
+
+            # 6. 家长页删掉第一轮（另开一个只读窗口停在信号站，看它跟着更新）
+            ro2 = ctx.new_page()
+            ro2.goto(URL + "#signals")
+            ro2.wait_for_selector(".signals .sig-group", timeout=15000)
+            check("只读窗口的信号站能看到要删的那一轮", "为什么我的眼睛像妈妈" in ro2.locator(".signals").inner_text())
             pg.click('.ribbon a[data-view="parent"]')
             pg.wait_for_selector("#qaRecords", timeout=8000)
             pg.locator("#qaRecords").scroll_into_view_if_needed()
@@ -191,6 +233,9 @@ class AskWalk(unittest.TestCase):
             pg.locator("#qaRecords [data-delyes]").click()
             pg.wait_for_function("() => ![...document.querySelectorAll('#qaRecords .qa-q')].some(e => e.textContent.includes('为什么我的眼睛像妈妈'))", timeout=8000)
             check("家长页删除后列表里没有它", True)
+            ro2.wait_for_function("() => !document.querySelector('.signals').textContent.includes('为什么我的眼睛像妈妈')", timeout=8000)
+            check("审查第 1 条：别的窗口的信号站也跟着去掉被删的", True)
+            ro2.close()
             pg.click('.ribbon a[data-view="signals"]'); pg.wait_for_selector(".signals", timeout=8000)
             check("信号站不再显示被删的", "为什么我的眼睛像妈妈" not in pg.locator(".signals").inner_text())
             open_star("染色体")

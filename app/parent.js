@@ -173,6 +173,9 @@ let running = false;
 
 /** 问答记录里点了「删除」、还没确认的那一条 */
 let confirmingQa = /** @type {string|null} */ (null);
+/** 正显示着的问答记录（外壳在回答到达、别的窗口改了以后调用 refreshRecords 重画它） */
+let records = /** @type {null|{env: any, el: HTMLElement, my: number}} */ (null);
+export function refreshRecords() { if (records && records.my === token && records.el.isConnected) renderRecords(records.env, records.el, records.my); }
 
 /** 离开家长页即丢弃本次试问，并让尚未完成的渲染和回复失效。 */
 export function leaveParent() {
@@ -362,6 +365,7 @@ async function renderRecords(env, el, my) {
     items = snap.identity ? readQuestions(snap) : [];
   } catch (e) { console.error(e); }
   if (my !== token || !el.isConnected) return;
+  records = { env, el, my };
   const enabled = env.holdsLock() && app.mode === "writable" && !!app.session;
   const titleOf = (id) => app.pack?.nodes.find((n) => n.id === id)?.title || null;
   const focusId = /** @type {HTMLElement|null} */ (document.activeElement)?.dataset?.del || /** @type {HTMLElement|null} */ (document.activeElement)?.dataset?.delyes || null;
@@ -380,6 +384,8 @@ async function renderRecords(env, el, my) {
       try {
         await submitCaregiver(app.session, { ids: env.ids, now: env.now }, { verb: "question.erased", payload: { question_id, reason: "requested" } });
         confirmingQa = null;
+        env.forgetQuestion?.(question_id); // 这个窗口里正在等它的回答：「正在等」的那一句马上消失
+        env.notifyQuestions?.();          // 别的窗口重新读，删掉的不留在它们的信号站里
       } catch (e) {
         console.error(e);
         const msg = document.createElement("p");
@@ -399,7 +405,8 @@ function createAiCard(env) {
   const { app, holdsLock } = env;
   const storage = safeStorage("local");
   const canWrite = () => holdsLock() && app.mode === "writable";
-  const ai = createAi({ storage, canWrite });
+  // 和孩子提问共用外壳的 AI 入口（#278 审查第 3 条）；单独测卡片时没有外壳，自己建一个
+  const ai = env.ai || createAi({ storage, canWrite });
   // 配置列表（ai.md 第 3、8 节）：store 是整份，正在用的那一份由 store.active 指出。
   let savedStore = readStore(storage);
   let store = savedStore || defaultStore();

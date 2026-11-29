@@ -32,7 +32,9 @@ class RecordingResult(unittest.TextTestResult):
 
 
 def where(test):
-    """(模块, 类)。整个模块被 SkipTest 时，unittest 造一个 unittest.loader.ModuleSkipped，方法名就是模块名。"""
+    """(模块, 类)。子测试（subTest）按它的父用例算（#278 审查第 9 条）；
+    整个模块被 SkipTest 时，unittest 造一个 unittest.loader.ModuleSkipped，方法名就是模块名。"""
+    test = getattr(test, "test_case", test)
     cls = type(test)
     if cls.__module__ == "unittest.loader" and cls.__name__ == "ModuleSkipped":
         return test._testMethodName, None
