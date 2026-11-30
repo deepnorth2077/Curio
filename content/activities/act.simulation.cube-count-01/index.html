@@ -1036,6 +1036,9 @@ function drawKnife(i){   // 刀柄在圆钮下面接着刀刃；刀刃是一片�
   else { bl = [[gx - 14, gy + 52], [gx + 14, gy + 32], [gx + 14, gy + 72], [gx - 14, gy + 92]]; hd = [gx - 8, gy - 12, 16, 54]; }
   let s = `<rect x="${r1(hd[0])}" y="${r1(hd[1])}" width="${hd[2]}" height="${hd[3]}" rx="5" class="papr"/>` + P(box(hd[0], hd[1], hd[2], hd[3], 610 + i * 4, .3), "k1") +
     `<path d="${pth(bl)}" class="${bc}"/>` + edges(bl, 620 + i * 5);
+  const edge = K.kind === "layer" ? [bl[1], bl[2]] : [bl[0], bl[1]].map((q, j) => K.kind === "wall" ? [bl[j][0], bl[j][1] + 42] : q);   // 刃口：切进方块的那条边描粗，一看就是刀（独立审查建议 2）
+  const ed = K.kind === "slice" ? [[gx - 14, gy + 92], [gx + 14, gy + 72]] : edge;
+  s += P(Sk.line(ed[0][0], ed[0][1], ed[1][0], ed[1][1], 660 + i, .2), "k", 'stroke-width="3.2"');
   if (knifeFree(i)) s += grip(gx, gy, K.dir, { on: S.pressK === i, kbd: S.kbd && S.kc === i, seed: 640 + i * 7 });
   return s;
 }
@@ -1377,6 +1380,7 @@ function resetBill(){   // 拆回去：回到这张货单的开头
   act(); ghostStop(); const n = S.order;
   S.cards = MODEL.bills3[n - 1].map(v => newCard(v, n === 3 && MODEL.cuts3[v]));
   S.sel = null; S.pair = null; S.sumMode = null; S.choose = null; S.kn3.kb = false; S.kc = 0;
+  S.screen = "？"; S.face = "wait"; S.lit = false;   // 货单回到开头，肚子也回到「？」（独立审查建议 1）
   if (n === 3){ S.path3 = [vals()]; S.split32 = null; knifeHome(); }
   layout3(); actions(actions3()); Sfx.tap(); sendState3(); S.dirty = true;
 }
