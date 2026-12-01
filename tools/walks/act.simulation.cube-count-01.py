@@ -232,7 +232,7 @@ def play(w):
 
     def run(R):
         T = R["tag"]
-        P1 = T == "1"
+        P1 = T in ("1", "3")   # 这台屏幕上走的第一趟（平板先走乙，手机、电脑走路线一）；只查一次的断言和截图挂在它上面
         # ============================================================== 第 1 站
         m_s1 = mark()
         ev0 = len(events())   # 从头玩以后，前一趟的事件不算进这一趟
@@ -249,9 +249,9 @@ def play(w):
             shot("1a-ask")
         w.guess(R["g1"][0])
         check(f"猜「{R['g1'][0]}」后领航员用反馈句", heard(m_s1, R["g1"][1]), said())
-        pred = [e for e in events() if e[0] == "predicted"]
-        if P1:
-            check("第 1 站猜完：predicted 只有 1 条且 station=1", len(pred) == 1 and pred[0][1].get("station") == 1, pred)
+        pred = [e for e in events()[ev0:] if e[0] == "predicted"]
+        check("第 1 站猜完：这一趟 predicted 只有 1 条，station=1，选择、对错、误区和路线一致",
+              len(pred) == 1 and (pred[0][1].get("station"), pred[0][1].get("choice"), pred[0][1].get("correct"), pred[0][1].get("misconception")) == (1,) + R["p1"], pred)
         # ---- 三把刀
         got = until(lambda: count("[data-knife]") >= 3, 5000, 100, "三把刀出现")
         kinds = ev("[...document.querySelectorAll('[data-knife]')].map(e=>e.getAttribute('data-knife'))")
@@ -265,10 +265,10 @@ def play(w):
             check("手机：每把刀柄触区至少 48 px", all(min(s) >= 47.5 for s in sizes), sizes)
         no_overflow("第 1 站")
         pos = {k: ctr(f'[data-knife="{k}"]') for k in ("layer", "wall", "slice")}
-        # 三把刀两两隔开一个圆钮直径以上
-        ks = list(pos)
-        far = all(abs(pos[a][0] - pos[b][0]) + abs(pos[a][1] - pos[b][1]) >= 20 for i, a in enumerate(ks) for b in ks[i + 1:])
-        check("三把刀互相分开", far, pos)
+        # 设计说明第 5 节：切墙的刀和切片的刀至少隔一个圆钮直径（中心距 ≥ 圆钮直径，直径从页面上量）
+        dia = ev("Math.max(...[...document.querySelectorAll('#dyn .gfill')].map(c=>c.getBoundingClientRect().width))")
+        dws = ((pos["wall"][0] - pos["slice"][0]) ** 2 + (pos["wall"][1] - pos["slice"][1]) ** 2) ** .5
+        check("切墙的刀和切片的刀隔开至少一个圆钮直径", dws >= dia, [round(dws, 1), round(dia, 1)])
 
         # ---- 按住切墙的刀柄不动：预览虚线（只在路线一的第一次试）
         if P1:
@@ -309,7 +309,7 @@ def play(w):
             r = rs[-1]
             if shotname:
                 shot(shotname)
-            if kind == "wall" and P1:
+            if kind == "wall" and P1 and R["cuts"][-1] != "wall":
                 k1 = ctr(f'[data-knife="{kind}"]')   # 第三刀切完这一站就做完了，刀从 DOM 移除，所以只在这里取
                 check("切完刀回到起点（才能再切一次）", abs(k1[0] - k0[0]) < 8 and abs(k1[1] - k0[1]) < 8, [k0, k1])
             check(f"切{kind}：state 记下 last", (last_state() or {}).get("station") == 1 and (last_state() or {}).get("last") == kind, last_state())
@@ -363,11 +363,11 @@ def play(w):
         want = [("ok" if k == "layer" else "smoke") for k in R["cuts"]]
         check("三刀切完：实验本三行，总数都是 700", len(rs) == 3 and [x["t"] for x in rs] == ["700"] * 3, rs)
         check("三刀切完：data-robot 按切的先后依次是" + "/".join(want), [x["r"] for x in rs] == want, [x["r"] for x in rs])
-        if P1:
+        if T == "1":
             check("先墙再层再片：data-total 先空后变 700、data-robot smoke/ok/smoke",
                   [x["r"] for x in rs] == ["smoke", "ok", "smoke"] and [x["t"] for x in rs] == ["700"] * 3, rs)
         st = last_state() or {}
-        check("三刀后 state：station=1，last=最后一刀，cuts 有三项", st.get("station") == 1 and st.get("last") == R["cuts"][-1] and len(st.get("cuts") or []) == 3, st)
+        check("三刀后 state：station=1，last=最后一刀，cuts 按切的先后", st.get("station") == 1 and st.get("last") == R["cuts"][-1] and list(st.get("cuts") or []) == R["cuts"], st)
         # ---- 说出规律
         wait_btn("都是 700 块")
         ans = w.buttons()
@@ -395,8 +395,8 @@ def play(w):
         check("点「接着说」：领航员说「这叫乘法结合律。」", heard(m_ok, "这叫乘法结合律。"), said())
         shot(f"1g-reveal-r{T}")
         # ---- 揭晓
-        tt = until(lambda: "11分40秒" in text(), 4000, 150, "时间条")
-        check("揭晓：时间条写「如果 1 秒 1 块，要 11 分 40 秒」", bool(tt) and "如果" in text(), None)
+        tt = until(lambda: "如果1秒1块，要11分40秒" in nospace(ev("(document.getElementById('timebar')||{}).innerText||''")), 4000, 150, "时间条")
+        check("揭晓：时间条连续写着「如果 1 秒 1 块，要 11 分 40 秒」", bool(tt), ev("(document.getElementById('timebar')||{}).innerText||''"))
         mm_ = re.search(r"我才数到(\d+)块", text())
         check("揭晓：「我才数到 N 块」的 N 等于小计数停下的数", bool(mm_) and int(mm_.group(1)) == ref["stop"], [mm_ and mm_.group(1), ref["stop"]])
         check("揭晓：领航员回头提他的猜测", heard(m_ok, R["g1"][2], 4000), ev("window.__log")["say"][-4:])
@@ -417,11 +417,10 @@ def play(w):
             shot("2a-ask")
         w.guess(R["g2"][0])
         check("猜完：领航员用反馈句", heard(m2, R["g2"][1]), said())
-        pred = [e for e in events() if e[0] == "predicted"]
-        if P1:
-            check("predicted 恰好两次（第 1、2 站）", [e[1].get("station") for e in pred] == [1, 2], pred)
-            check("predicted 带选择、对错和误区",
-                  [(e[1].get("correct"), e[1].get("misconception")) for e in pred] == [(True, None), (False, "times-distribute")] and all(e[1].get("choice") is not None for e in pred), pred)
+        pred = [e for e in events()[ev0:] if e[0] == "predicted"]
+        check("这一趟 predicted 恰好两次（第 1、2 站）", [e[1].get("station") for e in pred] == [1, 2], pred)
+        check("第 2 站 predicted 的选择、对错、误区和路线一致",
+              len(pred) == 2 and (pred[1][1].get("choice"), pred[1][1].get("correct"), pred[1][1].get("misconception")) == R["p2"], pred)
         got = until(lambda: count("[data-bill]") == 3 and count('#stage [data-part="warehouse"]') == 1 and count('#stage [data-part="machine"]') == 1, 5000, 100, "仓库、机器和三张货单")
         order = ev("[...document.querySelectorAll('[data-bill]')].map(e=>e.getAttribute('data-bill'))")
         check("第 2 站动手：仓库、机器、三张货单都出现", bool(got) and sorted(order) == ["A", "B", "C"], order)
@@ -452,9 +451,17 @@ def play(w):
                 click(bx_, by_)
             check(f"点货单 {letter}：出现「按住摇把」", bool(until(lambda: "按住摇把" in w.buttons(), 3000, 100, "按住摇把")), w.buttons())
             if half:
+                prog = lambda: ev("(()=>{const g=document.querySelector('#stage [data-part=\"built\"]');return g?parseFloat(g.getAttribute('data-progress')):0})()")
                 hold(keys, fixed=500)
+                p_a = prog()
                 check("按住摇把一半就松手：读数还没出现，还能接着按", "仓库" not in nospace(readout()) and "按住摇把" in w.buttons() and "拆掉" not in w.buttons(), [readout(), w.buttons()])
+                w.wait(700)
+                p_b = prog()
+                check("松手以后停在半路：进度大于 0、小于 1，过一会儿不变", 0 < p_a < 1 and p_b == p_a, [p_a, p_b])
                 shot("2d-half")
+                hold(keys, fixed=300)
+                p_c = prog()
+                check("再按接着搭：进度从停下的地方往上走，没有归零", p_c > p_b, [p_b, p_c])
             hold(keys)
             third = not again and len({x["f"] for x in rows()}) == 3   # 第三张搭完这一站就完成了：没有「拆掉」，直接揭晓
             if third:
@@ -471,6 +478,8 @@ def play(w):
                   len(rs) == n0 + 1 and rs[-1]["t"] == str(total) and rs[-1]["m"] == match and rs[-1]["r"] == "none", rs[-1:] if rs else rs)
             st = last_state() or {}
             check(f"货单 {letter}：state 是 station=2、last={letter}、total={total}", st.get("station") == 2 and st.get("last") == letter and str(st.get("total")) == str(total), st)
+            want_built = list(dict.fromkeys(made + [letter]))   # 搭过的货单，按第一次搭的先后（重搭不重复记）
+            check(f"货单 {letter}：state.built 按搭的先后是 {want_built}", list(st.get("built") or []) == want_built, st.get("built"))
             shot(f"2e-built-{letter}-r{T}")
             if letter == "A":
                 check("A：平平一层，小牌「25×(4+8)」", "25×(4+8)" in text(), None)
@@ -568,7 +577,7 @@ def play(w):
         check("第 3 站开场：小算肚子是「？」，没有刀", "？" in belly() and count('[data-knife="card"]') == 0, [belly(), count('[data-knife="card"]')])
         check("第 3 站开场：没有猜测题，一直有「拆回去」", "拆回去" in w.buttons() and not any(b in w.buttons() for b in ("25×4+25×8", "结果会变")), w.buttons())
         check("第 3 站开场：领航员说「帮小算把三张货单算完。」", heard(m3, "帮小算把三张货单算完。"), said())
-        check("第 3 站开场：没有「预测」事件（只有第 1、2 站）", len([e for e in events() if e[0] == "predicted"]) == (2 if P1 else len([e for e in events() if e[0] == "predicted"])), events())
+        check("第 3 站开场：这一趟只有第 1、2 站各一条 predicted", [e[1].get("station") for e in events()[ev0:] if e[0] == "predicted"] == [1, 2], events()[ev0:])
         no_overflow("第 3 站")
 
         def pair(a, b, na=0, nb=0, settle=900):
@@ -628,7 +637,7 @@ def play(w):
         settle_cards([7, 8, 125])
         check("货单 1 盖勾后，货单 2 滑上来：125、7、8", sorted(cards()) == [7, 8, 125], cards())
         st = last_state() or {}
-        check("第 3 站 state：station=3、order=2、cards 是 125、7、8", st.get("station") == 3 and st.get("order") == 2 and sorted(st.get("cards") or []) == [7, 8, 125], st)
+        check("第 3 站 state：station=3、order=2、cards 按顺序是 125、7、8", st.get("station") == 3 and st.get("order") == 2 and list(st.get("cards") or []) == [125, 7, 8], st)
 
         # --- 货单 2：125×7×8
         if P1:
@@ -670,8 +679,19 @@ def play(w):
             kb = rect('[data-knife="card"]')[2:]
             check("手机：小刀刀柄触区至少 48 px", min(kb) >= 47.5, kb)
 
+        def knife_steady():
+            """小刀刚出现时从左边滑进来，等它停稳再量起点。"""
+            prev = None
+            for _ in range(20):
+                cur = ctr('[data-knife="card"]')
+                if prev and abs(cur[0] - prev[0]) < 1 and abs(cur[1] - prev[1]) < 1:
+                    return cur
+                prev = cur
+                w.wait(150)
+            return prev
+
         def knife_to(val, nth=0):
-            k0 = ctr('[data-knife="card"]')
+            k0 = knife_steady()
             tgt = ctr('#stage [data-card][data-value="%s"]' % val, nth)
             drag(k0, tgt, f"小刀到 {val} 上")
             w.wait(800)
@@ -683,8 +703,8 @@ def play(w):
         if P1:
             m = mark()
             k0 = knife_to(25)
-            k1 = ctr('[data-knife="card"]')
-            check("货单 3：刀拖到 25 上，刀弹回原处", abs(k1[0] - k0[0]) < 10 and abs(k1[1] - k0[1]) < 10, [k0, k1])
+            back = until(lambda: (lambda k1: abs(k1[0] - k0[0]) < 6 and abs(k1[1] - k0[1]) < 6)(ctr('[data-knife="card"]')), 2500, 100, "刀弹回原处")   # 弹回有缓动，等它停下
+            check("货单 3：刀拖到 25 上，刀弹回原处", bool(back), [k0, ctr('[data-knife="card"]')])
             check("货单 3：刀拖到 25 上，没有切法按钮、卡没变", cut_btns() == [] and sorted(cards()) == [25, 32], [cut_btns(), cards()])
             check("货单 3：第一次说「25 留着配好朋友。」", heard(m, "25留着配好朋友。"), said())
             knife_to(32)
@@ -692,8 +712,10 @@ def play(w):
             shot("3e-cut-buttons")
             m = mark()
             bx("30 + 2")
-            check("货单 3：切成 30 + 2，两行都冒烟", bool(saw_face(m, "smoke")), face())
-            check("货单 3：画面上是两行 25×30 + 25×2", "25×30" in text() and "25×2" in text(), None)
+            lines = ev("[...document.querySelectorAll('#stage [data-sum-line]')].map(g=>[g.getAttribute('data-sum-line'),g.getAttribute('data-robot'),g.textContent.replace(/\\s+/g,'')])")
+            check("货单 3：切成 30 + 2，画面上两行 25×30、+25×2，两行各自都算不动（smoke）",
+                  [(l[0], l[1]) for l in lines] == [("1", "smoke"), ("2", "smoke")] and "25×30" in lines[0][2] and "25×2" in lines[1][2], lines)
+            check("货单 3：小算冒过烟", bool(saw_face(m, "smoke")), face())
             check("货单 3：领航员说「也对，可这两步小算都算不动。」", heard(m, "也对，可这两步小算都算不动。"), said())
             wait_btn("拼回去")
             bx("拼回去")
@@ -735,7 +757,9 @@ def play(w):
             want_cards([8, 100], "货单 3：25 和 4 配成 100")
             pair(100, 8)
         check("货单 3：肚子 800", bool(until(lambda: "800" in belly(), 4000, 100, "肚子亮 800")), belly())
-        check("货单 3：算出 800 时第 2 站那垛浮回来，货签「800 块」", "800块" in text(), None)
+        wow = until(lambda: ev("(()=>{const g=document.querySelector('#stage [data-part=\"wow-stack\"]');if(!g)return null;const r=g.getBoundingClientRect();return r.width>0&&r.height>0&&parseFloat(g.getAttribute('opacity')||'1')>0.05?g.getAttribute('data-layers'):null})()"), 4000, 100, "浮回来的那垛")
+        check("货单 3：算出 800 时第 2 站那垛浮回来（看得见，8 层）", wow == "8", wow)
+        check("货单 3：浮回来的那垛挂货签「800 块」", "800块" in ev("[...document.querySelectorAll('#stage text')].map(t=>t.textContent.replace(/\\s+/g,'')).join('|')").split("|"), None)
         check("货单 3：领航员说「就是刚才那垛」", heard(m3, "就是刚才那垛", 4000), said())
         check("货单 3：算完刀收起", bool(until(lambda: count('[data-knife="card"]') == 0, 3000, 100, "刀收起")), count('[data-knife="card"]'))
         shot(f"3f-wow-r{T}")
@@ -775,15 +799,15 @@ def play(w):
         for piece in ("三刀都是700块", "摞起来：(25×4)×8=800", R["read3"]):
             check(f"星卡读数含「{piece}」", piece in rd, readout())
         ref[f"sig{T}"] = (tuple(S["cuts"]), tuple(S["stacks"]), len(S["steps"]), R["read3"])
-        evs = events()
-        if P1:
-            check("observed 每站恰好一次", [e[1].get("station") for e in evs if e[0] == "observed"] == [1, 2, 3], evs)
-            check("没有 answered，只有 predicted 和 observed", all(e[0] in ("predicted", "observed") for e in evs), evs)
+        evs = events()[ev0:]
+        check("这一趟 observed 每站恰好一次", [e[1].get("station") for e in evs if e[0] == "observed"] == [1, 2, 3], evs)
+        check("这一趟只有 predicted 和 observed，没有 answered", all(e[0] in ("predicted", "observed") for e in evs), evs)
         check("complete 只在第一次进星卡时发一次", len(sent("complete")) == 1, len(sent("complete")))
         return evs
 
-    ROUTE1 = dict(
-        tag="1",
+    # 选项序号：第 1 站 0 结果会变 / 1 一样多 / 2 不能换；第 2 站 0 A / 1 B / 2 C。p1、p2 = (choice, correct, misconception)
+    ROUTE1 = dict(   # 第 8 节「先切墙，再切层，再切片」；手机、电脑走这一条
+        tag="1", p1=(1, True, None), p2=(0, False, "times-distribute"),
         g1=("一样多", "你挺有把握。切开来验一验。", "你一开始就猜对了。切成层，每层正好100。"),
         cuts=["wall", "layer", "slice"],
         g2=("25×4 + 25×8", "掰巧克力就是这么拆的，很顺手。搭出来看看。", "你猜的那张，拼成了平平一层。"), front="A",
@@ -791,8 +815,8 @@ def play(w):
         stacks=["B", "C"],
         steps=["25×32", "25×2×16", "25×2×4×4", "100×2×4", "200×4", "800"], read3="我把32切成了2×4×4",
     )
-    ROUTE2 = dict(
-        tag="2",
+    ROUTE2 = dict(   # 第 8 节「两个孩子」的甲：先切层，第 2 站猜 C、先搭 C，32 切成 4×8
+        tag="2", p1=(0, False, "regroup-changes"), p2=(2, True, None),
         g1=("结果会变", "换了先后，像换了一道题。切开看看。", "换了先后，还是700。切成层，每层正好100。"),
         cuts=["layer", "wall", "slice"],
         g2=("(25×4)×8", "你把25和4凑在了一起。搭出来看看。", "你猜的那张，正好一样高。"), front="C",
@@ -801,7 +825,17 @@ def play(w):
         steps=["25×32", "25×4×8", "100×8", "800"], read3="我把32切成了4×8",
     )
 
-    run(ROUTE1)
+    ROUTE3 = dict(   # 第 8 节「两个孩子」的乙：先切片，第 2 站猜 B、先搭 B，32 先切 2×16 再把 16 切成 4×4
+        tag="3", p1=(2, False, "left-to-right-only"), p2=(1, False, "multiply-both"),
+        g1=("不能换，只能从左往右", "平时是从左往右。切开看看行不行。", "先算后两个也行。切成层，每层正好100。"),
+        cuts=["slice", "layer", "wall"],
+        g2=("(25×4)×(25×8)", "两边都乘25，看着挺公平。搭出来看看。", "你猜的那张，摞出了画面。"), front="B",
+        builds=["B", "A", "C"],
+        stacks=["B", "C"],
+        steps=["25×32", "25×2×16", "25×2×4×4", "100×2×4", "200×4", "800"], read3="我把32切成了2×4×4",
+    )
+
+    run(ROUTE3 if tablet else ROUTE1)   # 平板走乙、再走甲，比两张星卡；手机、电脑走「先墙再层再片」
 
     # ---------------------------------------------------------------- 再玩一次 / 选站重玩
     def again_btn():
@@ -819,10 +853,10 @@ def play(w):
         check("再玩一次：不再发 complete", len(sent("complete")) == 1, len(sent("complete")))
         check("再玩一次：实验本清空，没有刀", len(rows()) == 0 and count("[data-knife]") == 0, [len(rows()), count("[data-knife]")])
         shot("5a-replay")
-        print("  再玩一次后新发的事件（不断言，留给维护者看）：", [(e[0], e[1].get("station")) for e in events()][n_ev:], flush=True)
+        check("从头玩那一下不发任何事件", len(sent("event")) == n_ev, [(e[0], e[1].get("station")) for e in events()][n_ev:])
         run(ROUTE2)
         check("再玩一次走完：complete 仍然只有一次", len(sent("complete")) == 1, len(sent("complete")))
-        s1, s2 = ref["sig1"], ref["sig2"]
+        s1, s2 = ref["sig3"], ref["sig2"]   # 乙、甲
         check("两个孩子：星卡第 1 格三刀先后不同", s1[0] != s2[0], [s1[0], s2[0]])
         check("两个孩子：星卡第 2 格画的两垛不同", s1[1] != s2[1], [s1[1], s2[1]])
         check("两个孩子：星卡第 3 格小卡数不同（6 张和 4 张）", s1[2] != s2[2] and (s1[2], s2[2]) == (6, 4), [s1[2], s2[2]])
