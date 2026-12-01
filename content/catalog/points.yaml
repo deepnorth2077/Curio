@@ -1,5 +1,5 @@
 schema: catalog/1
-version: 2
+version: 3
 points:
 - id: m.g1.count
   title: 数一数

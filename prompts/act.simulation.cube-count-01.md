@@ -3,7 +3,7 @@ task: act.simulation.cube-count-01
 issue: 281
 version: v3（设计稿；第 1 轮外部审查已改；Luka 2026-11-30 采纳全部取舍）
 designer: Claude Opus 5.5（2026-11-29 会话）
-review: docs/reviews/brief.cube-count-01.md
+review: docs/reviews/act.simulation.cube-count-01.md（设计审查在后半）
 ---
 
 # 帮小算数方块
