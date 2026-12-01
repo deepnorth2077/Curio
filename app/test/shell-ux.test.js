@@ -135,7 +135,7 @@ test("知识索引「只看已开放」：开启后只显示已开放的星座�
   assert.doesNotMatch(filtered, /学习/);
 });
 
-test("知识地铁「图鉴」标本墙：102 张卡齐全，已点亮盖「已收集」章，高学段未开放隐藏名字", () => {
+test("知识地铁「图鉴」标本墙：103 张卡齐全，已点亮盖「已收集」章，高学段未开放隐藏名字", () => {
   const catalog = readCatalog();
   const nodes = [
     { id: "math.decimal.tenths", activities: ["act.x"] },
@@ -145,7 +145,7 @@ test("知识地铁「图鉴」标本墙：102 张卡齐全，已点亮盖「已�
   const model = buildChart({ catalog, nodes, mastery, grade: 3 });
   const html = metroCardsHtml(model, { selected: "math.decimal.tenths" });
 
-  assert.equal((html.match(/data-spec="/g) || []).length, 102);
+  assert.equal((html.match(/data-spec="/g) || []).length, 103);
   assert.equal((html.match(/class="stamp"/g) || []).length, 1);
   assert.match(html, /class="spec sel" data-spec="math\.decimal\.tenths" aria-current="true"/);
   // 初二已开放的 DNA 星虽然高于三年级，但已开放，显示真名

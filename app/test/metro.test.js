@@ -39,20 +39,21 @@ const nodes = [
 ];
 const count = (s, re) => (s.match(re) || []).length;
 
-test("目录读得对：102 个现行点，前置一共 94 条", () => {
-  assert.equal(catalog.points.length, 102);
-  assert.equal(catalog.points.reduce((n, p) => n + p.prerequisites.length, 0), 94);
+test("目录读得对：103 个现行点，前置一共 95 条", () => {
+  // 2026-12-01 加入乘法结合律（math.operation.associative-law，G4、num，前置 1 条，未发布）：现行点 102 → 103
+  assert.equal(catalog.points.length, 103);
+  assert.equal(catalog.points.reduce((n, p) => n + p.prerequisites.length, 0), 95);
 });
 
 test("每条线的站数等于目录里这个主题的点数（手数）", () => {
   const m = buildChart({ catalog, nodes, mastery: null, grade: 3 });
   const lines = lineStations(m);
   const n = Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, v.length]));
-  assert.deepEqual(n, { num: 29, rel: 9, geo: 18, stat: 7, mat: 9, ene: 18, life: 8, earth: 4 });
+  assert.deepEqual(n, { num: 30, rel: 9, geo: 18, stat: 7, mat: 9, ene: 18, life: 8, earth: 4 });
   // 画出来的站也是这么多
   const { map } = metroSvg(m, metroLayout(m));
   for (const [k, want] of Object.entries(n)) assert.equal(count(map, new RegExp(`class="station [a-z]+" data-id="[^"]+" data-line="${k}"`, "g")), want, k);
-  assert.equal(count(map, /class="station /g), 102);
+  assert.equal(count(map, /class="station /g), 103);
   // 每条线一段粗线、一个线名
   assert.equal(count(map, /class="mline"/g), 8);
 });
@@ -119,7 +120,7 @@ test("站的样子和星图同一套：状态来自 buildChart，画的是同一
   for (const p of m.points) assert.equal(stateOf(p.id), p.state, p.id);
   // 每种样子用的就是 chartStar 的那段 SVG
   for (const st of ["lit", "explored", "untouched", "closed"]) assert.ok(map.includes(chartStar(st, STATION_R)), st);
-  assert.equal(count(map, /data-state="closed"/g), 99);
+  assert.equal(count(map, /data-state="closed"/g), 100);
   assert.equal(count(map, /class="station open"/g), 3);
   // 读屏念的字和星图图例的字一样
   assert.ok(map.includes(`，${STATE_WORD.lit}`) && map.includes(`，${STATE_WORD.closed}`));
