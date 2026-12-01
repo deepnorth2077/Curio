@@ -1444,7 +1444,7 @@ function done3(){   // 第 3 张算出 800：第 2 站那垛浮回来
   S.s3done = true; S.mode = "talk"; S.sel = null; hint(""); disarmCue(); ghostStop(); clearRings();
   S.wow3T = 1; observedOnce(3); sendState3();
   const f = (S.split32 || []).slice();
-  say(f.length === 2 && f[0] === 4 && f[1] === 8 ? "32 切成 4×8，就是刚才那垛。" : "切开凑整，就是刚才那垛。", "good");
+  say(`32 切成 ${f.join("×")}，就是刚才那垛。`, "good");   // 按孩子最后切成的样子说（Luka 2026-12-01 定）
   readout(`${MODEL.bills3[2].join("×")} = ${S.cards[0].v} · 和第 2 站那垛一样多`);
   nextOr("看我的星卡", enterEnd);
 }
