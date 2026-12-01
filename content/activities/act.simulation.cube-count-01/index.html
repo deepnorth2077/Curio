@@ -1211,7 +1211,7 @@ function draw2(){
   const key = S.fed || S.shown;
   if (key && (S.p2 > .001 || S.shown)){
     const p = S.shown ? 1 : S.p2;
-    s += `<g data-part="built">` + drawBuilt(key, p, ST2.eo, u) + `</g>`;
+    s += `<g data-part="built" data-progress="${S.shown ? 1 : r1(S.t2 * 100) / 100}">` + drawBuilt(key, p, ST2.eo, u) + `</g>`;   // data-progress：搭到哪（0～1），走查查「松手停在半路、再按接着搭」
     if (S.shown){
       if (key === "A"){
         const f = ip(ST2.eo, u, a / 2, b / 2, 1), bk = ip(ST2.eo, u, a / 2, b + .5 + c / 2, 1);
@@ -1333,8 +1333,8 @@ function drawBill3(){
   for (let i = left; i >= 1; i--) s += `<rect x="${x + i * 7}" y="${y + i * 7}" width="${w}" height="${h}" rx="8" class="papr"/>` + P(box(x + i * 7, y + i * 7, w, h, 1060 + i, .4), "k1");   // 下面还压着几张
   s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" class="papr"/>` + P(box(x, y, w, h, 1070, .5)) + T(x + 14, y + 24, `货单 ${S.order}`, "lbg");
   if (S.sumMode){   // 切成加法：货单变成两行，小算两行都试，都冒烟
-    const { other, p, q } = S.sumMode;
-    s += TC(ST3.cx, y + 70, `${other}×${p}`, "num") + TC(ST3.cx, y + 120, `+ ${other}×${q}`, "num");
+    const { other, p, q, ok1, ok2 } = S.sumMode;
+    s += `<g data-sum-line="1" data-robot="${ok1 ? "ok" : "smoke"}">` + TC(ST3.cx, y + 70, `${other}×${p}`, "num") + `</g><g data-sum-line="2" data-robot="${ok2 ? "ok" : "smoke"}">` + TC(ST3.cx, y + 120, `+ ${other}×${q}`, "num") + `</g>`;   // 两行各自的试算结果（都算不动）
   } else s += drawCards3();
   if (S.billCheck) s += P(`M${x + w - 70} ${y + 70}l18 20 34-44`, "k", 'stroke-width="5"');
   return s;
@@ -1350,7 +1350,8 @@ function drawDone3(){   // 算完的货单盖上勾，排在小算旁边
 function draw3(){
   let s = drawEnv(560) + drawBoard();
   if (S.wow3 > .01){   // 「哇」：第 2 站那垛 8 层的方块淡淡地浮回来
-    s += `<g opacity="${r1(.6 * S.wow3)}">` + cuboid([140, 560], 5, 0, 0, 0, Q2.a, Q2.b, Q2.c, { seed: 1130, cls: "k1" }) + `</g>` + tag(205, 478, `${WARE} 块`, 1135, ip([140, 560], 5, Q2.a / 2, Q2.b / 2, Q2.c));
+    let lay = ""; for (let z = 0; z < Q2.c; z++) lay += cuboid([140, 560], 5, 0, 0, z, Q2.a, Q2.b, .9, { seed: 1130 + z, cls: "k1" });   // 一层层画出来，看得出是 8 层（#284 第 4 条）
+    s += `<g data-part="wow-stack" data-layers="${Q2.c}" opacity="${r1(.6 * S.wow3)}">` + lay + `</g>` + tag(205, 478, `${WARE} 块`, 1135, ip([140, 560], 5, Q2.a / 2, Q2.b / 2, Q2.c));
   }
   s += drawBill3() + drawDone3() + drawRobot(625, 560, 1);
   if (knifeShown()){ s += drawKnife3(); if (S.mode === "act3" && !S.busy && !S.choose && !S.kn3.back) s += hitBox(S.kn3.x, S.kn3.y, `data-knife="card"${kf(!S.kn3.kb && S.kc === S.cards.length)}`); }
@@ -1468,8 +1469,8 @@ function doSplit(id, [p, q, op]){
   S.choose = null;
   if (op === "+"){   // 切成加法：数学上没错，可这两步小算都算不动
     const others = S.cards.filter(o => o.id !== id).map(o => o.v), other = others[0];
-    S.sumMode = { other, p, q }; knifeHome();
-    const r1a = robotCan(other, p), r2a = robotCan(other, q);
+    const r1a = robotCan(other, p), r2a = robotCan(other, q);   // 小算两行都试
+    S.sumMode = { other, p, q, ok1: r1a.ok, ok2: r2a.ok }; knifeHome();
     smoke(); NB.add({ icon: billIcon(), formula: `${other}×${p}+${other}×${q}`, total: "", robot: r1a.ok && r2a.ok ? "ok" : "smoke", text: `${other}×${p} + ${other}×${q}`, tot: "算不动" });
     say("也对，可这两步小算都算不动。", "hmm");
     actions([{ label: "拼回去", go: unSum }].concat(actions3()));
