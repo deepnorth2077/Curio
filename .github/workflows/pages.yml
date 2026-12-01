@@ -61,6 +61,8 @@ jobs:
             python preview/build.py --root . --constellation "$course" --out "_site/preview/$course/index.html"
           done
           python preview/build.py --root . --constellation energy-dock --star physics.machine.lever --out _site/preview/lever/index.html
+          # 乘法结合律「帮小算数方块」（#281）：还没验收，单独一页试玩，地址 /preview/cube-count/
+          python preview/build.py --root . --constellation cube-count --out _site/preview/cube-count/index.html
       - name: 竖切片 1 演示页（https://deepnorth2077.github.io/Curio/app/）
         run: |
           if [ -f app/index.html ]; then
