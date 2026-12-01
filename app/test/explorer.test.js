@@ -37,14 +37,15 @@ const mastery = { nodes: { "math.decimal.tenths": { state: "lit" }, "math.fracti
 const model = buildChart({ catalog, nodes, mastery, grade: 3 });
 const aliases = aliasIndex(catalog, model.byId);
 
-test("目录读对了：102 个现行点、9 条退役", () => {
-  assert.equal(catalog.points.length, 102);
+test("目录读对了：103 个现行点、9 条退役", () => {
+  // 2026-12-01 加入乘法结合律（math.operation.associative-law，G4、num，前置 1 条，未发布）：现行点 102 → 103
+  assert.equal(catalog.points.length, 103);
   assert.equal(catalog.retired.length, 9);
 });
 
-test("分节：数学 63 颗、科学 39 颗，点亮数从掌握度来", () => {
+test("分节：数学 64 颗、科学 39 颗，点亮数从掌握度来", () => {
   const [math, sci] = explorerTree(model);
-  assert.deepEqual([math.name, math.total, math.lit], ["数学", 63, 1]);
+  assert.deepEqual([math.name, math.total, math.lit], ["数学", 64, 1]);
   assert.deepEqual([sci.name, sci.total, sci.lit], ["科学", 39, 0]);
   assert.equal(math.cons.length + sci.cons.length, 28);
 });
@@ -53,7 +54,7 @@ test("分组：每个星座的点数等于目录里的数（手数）", () => {
   // 主题|学段圈（0 一二年级、1 三四年级、2 五六年级、3 初中、4 高中）→ 点数
   const want = {
     "num|0": 5, "geo|0": 4, "stat|0": 1,
-    "num|1": 15, "rel|1": 3, "geo|1": 13, "stat|1": 3,
+    "num|1": 16, "rel|1": 3, "geo|1": 13, "stat|1": 3,
     "num|2": 8, "rel|2": 3, "geo|2": 1, "stat|2": 3,
     "num|3": 1, "rel|3": 2, "rel|4": 1,
     "mat|1": 5, "ene|1": 2, "life|1": 3, "earth|1": 2,
@@ -112,12 +113,12 @@ test("搜索：主题名、学段名也能找", () => {
 
 test("索引 HTML：当前学段的星座默认展开，叶子带四种样子和年级", () => {
   const html = treeHtml(model, { query: "", isOpen: (c) => c.band === model.currentBand, selected: "math.decimal.tenths", aliases });
-  assert.match(html, /数学星系 · <span class="mono">1\/63<\/span>/);
+  assert.match(html, /数学星系 · <span class="mono">1\/64<\/span>/);
   assert.match(html, /科学星系 · <span class="mono">0\/39<\/span>/);
   assert.match(html, /data-cons="num\|1" aria-expanded="true"/);
   assert.match(html, /data-cons="num\|0" aria-expanded="false"/);
-  // 三四年级 8 个星座全展开：叶子数 = 15+3+13+3+5+2+3+2
-  assert.equal((html.match(/class="leaf"/g) || []).length, 46);
+  // 三四年级 8 个星座全展开：叶子数 = 16+3+13+3+5+2+3+2
+  assert.equal((html.match(/class="leaf"/g) || []).length, 47);
   assert.match(html, /data-node="math\.decimal\.tenths" data-state="lit" aria-current="true"/);
   assert.match(html, /data-node="math\.fraction\.unit-fraction" data-state="explored" aria-current="false"/);
   assert.match(html, /shape-mark closed/);
