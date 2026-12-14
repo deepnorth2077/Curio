@@ -1,5 +1,5 @@
 schema: catalog/1
-version: 2
+version: 3
 points:
 - id: m.g1.count
   title: 数一数
@@ -600,6 +600,13 @@ points:
   theme: num
   unit: 四年级 · 运算律（旧版人教版在四下第三单元「运算定律」；2026 年秋起的新版放在哪一册，待对照实体书）
   prerequisites: []
+- id: math.operation.associative-law
+  title: 乘法结合律：先乘哪两个都一样
+  grade: G4
+  theme: num
+  unit: 四年级 · 运算律（旧版人教版在四下第三单元「运算定律」，和乘法交换律一起学；2026 年秋起的新版放在哪一册，待对照实体书）
+  prerequisites:
+  - math.operation.distributive-law
 - id: math.operation.multiply-shrinks
   title: 乘了反而变小
   grade: G5

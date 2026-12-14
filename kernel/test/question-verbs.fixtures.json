@@ -1,0 +1,1011 @@
+{
+ "_说明": "6b-1 验收：三个提问动词和 text.erased 的正反样例，手写。JS（kernel/test/question-verbs.test.js）和 Python（tools/tests/test_questions_backup.py）读同一份；ok 为 true 的三处都要接收，false 的三处都要拒收。",
+ "cases": [
+  {
+   "name": "asked 活动里：带 content，无 attempt_id，payload 无 node_id",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000001",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 1,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "content": {
+     "node_id": "biology.genetics.chromosome-intro",
+     "activity_id": "act.simulation.chromosome-intro-01",
+     "activity_kind": "simulation",
+     "activity_version": 1,
+     "content_release": "rel_5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f"
+    },
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "asked 星球页：无 content，payload 有 node_id",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000002",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 2,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "node_id": "biology.genetics.chromosome-intro"
+    }
+   }
+  },
+  {
+   "name": "asked 别的地方：content 和 node_id 都没有",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000003",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 3,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "asked content 和 payload node_id 同时出现",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000004",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 4,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "content": {
+     "node_id": "biology.genetics.chromosome-intro",
+     "activity_id": "act.simulation.chromosome-intro-01",
+     "activity_kind": "simulation",
+     "activity_version": 1,
+     "content_release": "rel_5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f"
+    },
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "node_id": "biology.genetics.chromosome-intro"
+    }
+   }
+  },
+  {
+   "name": "asked 带 attempt_id（同时带 content）",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000005",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 5,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "content": {
+     "node_id": "biology.genetics.chromosome-intro",
+     "activity_id": "act.simulation.chromosome-intro-01",
+     "activity_kind": "simulation",
+     "activity_version": 1,
+     "content_release": "rel_5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f"
+    },
+    "attempt_id": "att_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "asked 带 attempt_id 不带 content",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000006",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 6,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "attempt_id": "att_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "asked payload 带 attachment_id",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000007",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 7,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "attachment_id": "blob_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   }
+  },
+  {
+   "name": "asked actor 是 caregiver",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000008",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 8,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "node_id": "biology.genetics.chromosome-intro"
+    }
+   }
+  },
+  {
+   "name": "asked actor 是 system",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000009",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 9,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "node_id": "biology.genetics.chromosome-intro"
+    }
+   }
+  },
+  {
+   "name": "asked payload 多出字段",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000010",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 10,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "extra": 1
+    }
+   }
+  },
+  {
+   "name": "asked 缺 question_id",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000011",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 11,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "asked 缺 text_id",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000012",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 12,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K"
+    }
+   }
+  },
+  {
+   "name": "asked question_id 前缀不对",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000013",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 13,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "qq_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "asked text_id 前缀不对",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000014",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 14,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "asked payload node_id 格式不对",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000015",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 15,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.asked",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "node_id": "Biology Genetics"
+    }
+   }
+  },
+  {
+   "name": "answered 领航员答：sys:navigator + 1 个字符的 model",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000016",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 16,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "m"
+    }
+   }
+  },
+  {
+   "name": "answered 领航员答：128 个字符的 model",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000017",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 17,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+    }
+   }
+  },
+  {
+   "name": "answered 领航员答：129 个字符的 model",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000018",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 18,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+    }
+   }
+  },
+  {
+   "name": "answered model 是 128 个码点（非 BMP，UTF-16 长度 256）",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000019",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 19,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    }
+   }
+  },
+  {
+   "name": "answered model 是 129 个码点（非 BMP）",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000020",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 20,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    }
+   }
+  },
+  {
+   "name": "answered model 是空字符串",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000021",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 21,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": ""
+    }
+   }
+  },
+  {
+   "name": "answered model 不是字符串",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000022",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 22,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": 5
+    }
+   }
+  },
+  {
+   "name": "answered 家长答：caregiver，不带 model",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000023",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 23,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N"
+    }
+   }
+  },
+  {
+   "name": "answered actor 是 learner",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000024",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 24,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N"
+    }
+   }
+  },
+  {
+   "name": "answered 带 attempt_id",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000025",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 25,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "attempt_id": "att_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "m"
+    }
+   }
+  },
+  {
+   "name": "answered 带 content",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000026",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 26,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "content": {
+     "node_id": "biology.genetics.chromosome-intro",
+     "activity_id": "act.simulation.chromosome-intro-01",
+     "activity_kind": "simulation",
+     "activity_version": 1,
+     "content_release": "rel_5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f"
+    },
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "m"
+    }
+   }
+  },
+  {
+   "name": "answered payload 多出字段",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000027",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 27,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9N",
+     "model": "m",
+     "extra": 1
+    }
+   }
+  },
+  {
+   "name": "answered 缺 text_id",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000028",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 28,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.answered",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "model": "m"
+    }
+   }
+  },
+  {
+   "name": "erased 家长删，reason=requested",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000029",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 29,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "erased 家长删，reason=mistake",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000030",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 30,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "mistake"
+    }
+   }
+  },
+  {
+   "name": "erased 家长删，reason=other",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000031",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 31,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "other"
+    }
+   }
+  },
+  {
+   "name": "erased actor 是 learner",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000032",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 32,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "erased actor 是 system",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000033",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 33,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "erased reason 是 orphan（只属于 text.erased）",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000034",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 34,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "orphan"
+    }
+   }
+  },
+  {
+   "name": "erased 缺 reason",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000035",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 35,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K"
+    }
+   }
+  },
+  {
+   "name": "erased 缺 question_id",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000036",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 36,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "erased question_id 格式不对",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000037",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 37,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_123",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "erased payload 多出字段",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000038",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 38,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "requested",
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M"
+    }
+   }
+  },
+  {
+   "name": "erased 带 attempt_id",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000039",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 39,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "attempt_id": "att_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "erased 带 content",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000040",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 40,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "question.erased",
+    "content": {
+     "node_id": "biology.genetics.chromosome-intro",
+     "activity_id": "act.simulation.chromosome-intro-01",
+     "activity_kind": "simulation",
+     "activity_version": 1,
+     "content_release": "rel_5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f"
+    },
+    "payload": {
+     "question_id": "q_01JC4Z8M7X2Q9W3E5R6T7Y8V9K",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "text.erased 孩子删，reason=requested",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000041",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 41,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "learner",
+     "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
+    },
+    "verb": "text.erased",
+    "payload": {
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "text.erased 家长删，reason=orphan",
+   "ok": true,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000042",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 42,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "text.erased",
+    "payload": {
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "reason": "orphan"
+    }
+   }
+  },
+  {
+   "name": "text.erased actor 是 system",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000043",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 43,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "system",
+     "id": "sys:navigator"
+    },
+    "verb": "text.erased",
+    "payload": {
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "reason": "requested"
+    }
+   }
+  },
+  {
+   "name": "text.erased reason 不认识",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000044",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 44,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "text.erased",
+    "payload": {
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "reason": "whatever"
+    }
+   }
+  },
+  {
+   "name": "text.erased 带 content",
+   "ok": false,
+   "event": {
+    "schema": "event/2",
+    "event_id": "evt_00000000000000000000000045",
+    "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+    "device_id": "dev_03J7Q2W5E8R7T4V6Y0XCA2BDFH",
+    "device_seq": 45,
+    "occurred_at": "2026-11-29T08:00:00.000Z",
+    "actor": {
+     "type": "caregiver",
+     "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE"
+    },
+    "verb": "text.erased",
+    "content": {
+     "node_id": "biology.genetics.chromosome-intro",
+     "activity_id": "act.simulation.chromosome-intro-01",
+     "activity_kind": "simulation",
+     "activity_version": 1,
+     "content_release": "rel_5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f5e1f0c9a8b7d6e4f"
+    },
+    "payload": {
+     "text_id": "txt_01JC4Z8M7X2Q9W3E5R6T7Y8V9M",
+     "reason": "requested"
+    }
+   }
+  }
+ ]
+}

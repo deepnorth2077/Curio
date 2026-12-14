@@ -2,10 +2,13 @@
 // （docs/specs/backup.md 第 2～4、7～9 节；接口见 docs/specs/backup-api.md）。
 // 纯模块：不碰 DOM、存储、当前时间和随机数（都从参数来）；只用 Web Crypto、CompressionStream/DecompressionStream、
 // TextEncoder/TextDecoder，Node 22 和 iPad Safari 16.4+ 都能跑。
-import { isObject, sameJson } from "../kernel/js/validate.js";
+import { isObject, privateTextOk, sameJson } from "../kernel/js/validate.js";
+import { replayInbox } from "../kernel/js/log.js";
+import { erasedTextIds } from "../kernel/js/questions.js";
 
 export const FORMAT = "curio-backup/1";
-export const MANIFEST = "backup-manifest/1";
+const MANIFEST_V1 = "backup-manifest/1";
+export const MANIFEST = "backup-manifest/2";
 export const WRITE_ITERATIONS = 600000;
 export const WRITE_CHUNK_SIZE = 1048576;
 
@@ -38,7 +41,9 @@ const RE = {
 };
 const HEADER_KEYS = ["format", "created_at", "kdf", "iterations", "salt", "key_check", "cipher", "nonce_prefix", "chunk_size", "compression"];
 const MANIFEST_KEYS = ["schema", "created_at", "learner_id", "device_id", "app_commit", "counts"];
-const COUNT_KEYS = ["inbox", "receipt", "import", "archive", "release"];
+const V1_PARTS = ["inbox", "receipt", "import", "archive", "release"];
+const COUNT_KEYS = [...V1_PARTS, "text"];
+const TEXT_KEYS = ["schema", "text_id", "learner_id", "created_at", "text"];
 const RECEIPT_KEYS = ["event_id", "recorded_at", "source", "batch_id", "clock_skew_ms"];
 const IMPORT_KEYS = ["schema", "batch_id", "imported_at", "source", "partial", "file_created_at", "file_device_id", "file_salt",
   "accepted", "duplicate", "not_yet_known", "quarantined_new", "quarantined_skipped", "archived", "releases"];
@@ -317,15 +322,18 @@ export async function decodeBackup(file, digits, { maxPlain = MAX_PLAIN } = {}) 
 
 /* ---------------------------------------------------------------- 4. 明文文档 */
 
-/** snapshot 里要写进清单的五部分，按第 1 节的顺序摆好（写和自检共用）。 */
+/** 只用同一份快照：只读窗口和中断恢复的窗口也能导出正确的文字。 */
 function sections(s) {
   const by = (k) => (a, b) => cmp(a[k], b[k]);
+  const texts = s.texts ?? [];
+  const erased = texts.length ? erasedTextIds(replayInbox(s.inbox).events(), s.identity.learner_id) : new Set();
   return {
     inbox: s.inbox,
     receipt: [...s.receipts].sort(by("event_id")),
     import: [...s.imports].sort(by("batch_id")),
     archive: s.archive.map((a) => ({ kind: a.kind, v: a.v })),
     release: [...s.releases].sort(by("release_id")).map((r) => r.raw),
+    texts: texts.filter((v) => !erased.has(v.text_id)).sort(by("text_id")),
   };
 }
 
@@ -334,15 +342,19 @@ function sections(s) {
  * @param {any} snapshot @param {{createdAt: string, appCommit: string}} opts
  */
 export async function writeManifestDoc(snapshot, { createdAt, appCommit }) {
-  const p = sections(snapshot);
-  const counts = Object.fromEntries(COUNT_KEYS.map((k) => [k, p[k].length]));
-  const { learner_id, device_id } = snapshot.identity;
+  return writeSections(sections(snapshot), snapshot.identity, createdAt, appCommit);
+}
+
+async function writeSections(p, { learner_id, device_id }, createdAt, appCommit) {
+  const counts = Object.fromEntries(V1_PARTS.map((k) => [k, p[k].length]));
+  counts.text = p.texts.length;
   const rows = [line({ schema: MANIFEST, created_at: createdAt, learner_id, device_id, app_commit: appCommit, counts })];
   for (const raw of p.inbox) rows.push(line({ t: "inbox", raw }));
   for (const v of p.receipt) rows.push(line({ t: "receipt", v: ordered(v, RECEIPT_KEYS) }));
   for (const v of p.import) rows.push(line({ t: "import", v: ordered(v, IMPORT_KEYS) }));
   for (const a of p.archive) rows.push(line({ t: "archive", v: { kind: a.kind, v: ordered(a.v, a.kind === "receipt" ? RECEIPT_KEYS : IMPORT_KEYS) } }));
   for (const raw of p.release) rows.push(line({ t: "release", raw }));
+  for (const v of p.texts) rows.push(line({ t: "text", v: ordered(v, TEXT_KEYS) }));
   const body = ENC.encode(rows.join(""));
   const lines = 1 + COUNT_KEYS.reduce((n, k) => n + counts[k], 0);
   return concat([body, ENC.encode(line({ t: "end", lines, sha256: await sha256Hex(body) }))]);
@@ -368,6 +380,7 @@ function importOk(v) {
 }
 
 const RECORD_OK = {
+  text: privateTextOk,
   receipt: receiptOk,
   import: importOk,
   archive: (v) => isObject(v) && exactKeys(v, ["kind", "v"]) && (v.kind === "receipt" ? receiptOk(v.v) : v.kind === "import" && importOk(v.v)),
@@ -389,22 +402,23 @@ async function readDoc(doc, header) {
   // 第 10 步：第一行解析得出对象而 schema 不认识 →「请先更新」；解析不出来就看不出版本，归第 11 步「坏了」
   const nl = text.indexOf("\n");
   const head = parseOr(nl < 0 ? text : text.slice(0, nl));
-  if (isObject(head) && head.schema !== MANIFEST) throw new Fail("update");
+  if (isObject(head) && ![MANIFEST_V1, MANIFEST].includes(head.schema)) throw new Fail("update");
   // 第 11 步
   const bad = () => { throw new Fail("corrupt"); };
   if (!text.endsWith("\n")) bad();
   const objs = text.slice(0, -1).split("\n").map((r) => { const o = parseOr(r); return isObject(o) ? o : bad(); }); // 空行解析不出来
   const m = objs[0], c = m.counts;
-  if (!exactKeys(m, MANIFEST_KEYS) || m.schema !== MANIFEST || m.created_at !== header.created_at) bad();
+  if (!exactKeys(m, MANIFEST_KEYS) || m.created_at !== header.created_at) bad();
+  const parts = m.schema === MANIFEST_V1 ? V1_PARTS : COUNT_KEYS;
   if (!full(RE.lrn, m.learner_id) || !full(RE.dev, m.device_id) || !full(RE.commit, m.app_commit)) bad();
-  if (!isObject(c) || !exactKeys(c, COUNT_KEYS) || !COUNT_KEYS.every((k) => nonNegInt(c[k]))) bad();
+  if (!isObject(c) || !exactKeys(c, parts) || !parts.every((k) => nonNegInt(c[k]))) bad();
   const end = objs.at(-1);
   if (objs.length < 2 || end.t !== "end" || !exactKeys(end, ["t", "lines", "sha256"])) bad();
   /** @type {Record<string, any[]>} */
-  const part = { inbox: [], receipt: [], import: [], archive: [], release: [] };
+  const part = { inbox: [], receipt: [], import: [], archive: [], release: [], text: [] };
   let rank = -1;
   for (const o of objs.slice(1, -1)) {
-    const r = COUNT_KEYS.indexOf(o.t); // end 出现在中间也在这里挡掉
+    const r = parts.indexOf(o.t); // end 出现在中间也在这里挡掉
     if (r < 0 || r < rank) bad();
     rank = r;
     if (o.t === "inbox" || o.t === "release") {
@@ -412,17 +426,19 @@ async function readDoc(doc, header) {
       part[o.t].push(o.raw);
     } else {
       if (!exactKeys(o, ["t", "v"]) || !RECORD_OK[o.t](o.v)) bad();
+      if (o.t === "text" && (o.v.learner_id !== m.learner_id || (part.text.length && part.text.at(-1).text_id >= o.v.text_id))) bad();
       part[o.t].push(o.v);
     }
   }
-  if (!COUNT_KEYS.every((k) => part[k].length === c[k])) bad();
+  if (!parts.every((k) => part[k].length === c[k])) bad();
   const ids = part.release.map(releaseId);
   if (ids.some((id, i) => id === null || (i > 0 && cmp(ids[i - 1], id) >= 0))) bad(); // 按 release_id 排好、不重复
-  if (!Number.isInteger(end.lines) || end.lines !== 1 + COUNT_KEYS.reduce((n, k) => n + c[k], 0)) bad();
+  if (!Number.isInteger(end.lines) || end.lines !== objs.length - 1) bad();
   // sha256 按解压后的原始字节算，不先解码再编码
   const body = doc.subarray(0, doc.lastIndexOf(0x0a, doc.length - 2) + 1);
   if (!full(RE.hex64, end.sha256) || end.sha256 !== await sha256Hex(body)) bad();
-  return { ok: true, manifest: m, ...part };
+  const { text: texts, ...records } = part;
+  return { ok: true, manifest: m, ...records, texts };
 }
 
 /**
@@ -456,8 +472,9 @@ export async function readBackup(file, keyInput, { maxPlain } = {}) {
  */
 export async function buildBackup(snapshot, { digits, now, random, appCommit, compression, iterations = WRITE_ITERATIONS, chunkSize = WRITE_CHUNK_SIZE }) {
   const fail = { ok: false, error: "self_check" };
+  const expected = sections(snapshot);
   let doc;
-  try { doc = await writeManifestDoc(snapshot, { createdAt: now, appCommit }); } catch (e) { if (e instanceof WriteError) return fail; throw e; }
+  try { doc = await writeSections(expected, snapshot.identity, now, appCommit); } catch (e) { if (e instanceof WriteError) return fail; throw e; }
   const salt = random(16), noncePrefix = random(7);
   const keys = await derive(digits, salt, iterations);
   const bytes = await seal(await compress(doc, compression), { createdAt: now, salt, noncePrefix, iterations, chunkSize, compression }, keys);
@@ -467,7 +484,7 @@ export async function buildBackup(snapshot, { digits, now, random, appCommit, co
   const r = await readManifestDoc(d.doc, d.header);
   if (!r.ok) return fail;
   const { ok, manifest, ...parts } = r;
-  if (!sameJson(parts, sections(snapshot))) return fail;
+  if (!sameJson(parts, expected)) return fail;
   return { ok: true, bytes, fileName: `curio-backup-${stamp(now)}.curio` };
 }
 

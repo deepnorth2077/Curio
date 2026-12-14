@@ -34,12 +34,19 @@ export function grade(entry_year, nowMs) {
   return schoolYear(nowMs) - entry_year + 1;
 }
 
+/** 当前年级 1～12；没有资料、还没上小学、已经毕业时是 null。 @param {{entry_year: number}|null|undefined} profile @param {number} nowMs */
+export function currentGradeOf(profile, nowMs) {
+  if (!profile) return null;
+  const g = grade(profile.entry_year, nowMs);
+  return Number.isInteger(g) && g >= 1 && g <= 12 ? g : null;
+}
+
 /**
  * 排序键 (occurred_at, device_id, device_seq, event_id) 的比较；device_seq 按整数比。
  * @param {any} a @param {any} b
  * @returns {number}
  */
-function cmpKey(a, b) {
+export function compareEventOrder(a, b) {
   return cmpStr(a.occurred_at, b.occurred_at) || cmpStr(a.device_id, b.device_id) ||
     a.device_seq - b.device_seq || cmpStr(a.event_id, b.event_id);
 }
@@ -56,7 +63,7 @@ export function projectProfile(events) {
   const sets = events.filter((e) => e.verb === "profile.set" && !(typeof e.import_batch === "string" && voided.has(e.import_batch)));
   if (sets.length === 0) return { algorithm_version: ALGORITHM_VERSION, profile: null, conflicts: [] };
   const top = Math.max(...sets.map((e) => e.payload.rev));
-  const same = sets.filter((e) => e.payload.rev === top).sort(cmpKey);
+  const same = sets.filter((e) => e.payload.rev === top).sort(compareEventOrder);
   const win = same[same.length - 1];
   const conflicts = same.slice(0, -1).map((e) => ({ event_id: e.event_id, reason: /** @type {const} */ ("same_rev") }));
   conflicts.sort((a, b) => cmpStr(a.event_id, b.event_id));

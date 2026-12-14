@@ -30,7 +30,9 @@ function setup(options = {}, submit) {
   const session = { identity: {learner_id:"learner", device_id:"device"}, committer: {
     get nextSeq() { return events.length + 1; },
     freeze() { this.frozen = true; },
-    async submit(raw) {
+    // 和真提交器一样：可以交原文，也可以交「排到时才填序号」的函数（commit.js 的 submit）
+    async submit(source) {
+      const raw = typeof source === "function" ? source(this.nextSeq) : source;
       const e = JSON.parse(raw);
       if (submit) await submit(e);
       events.push(e);

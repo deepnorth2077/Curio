@@ -12,6 +12,7 @@ export const SLICE_VERBS = Object.freeze([
   "attempt.abandoned",
   "profile.set",
   "navigator.chosen",
+  "question.asked", "question.answered", "question.erased", "text.erased",
 ]);
 
 /** schemas/event.schema.json 里 verb 的全部取值（信封校验用；可摄入的动词见 SLICE_VERBS）。 */
@@ -19,7 +20,7 @@ const SCHEMA_VERBS = new Set([
   "attempt.started", "attempt.completed", "attempt.abandoned",
   "poe.predicted", "poe.explained", "sim.adjusted", "sim.observed",
   "item.answered", "hint.used", "answer.revealed", "reflection.written",
-  "question.asked", "question.answered",
+  "question.asked", "question.answered", "question.erased",
   "repair.opened", "repair.linked", "repair.practiced", "repair.resolved",
   "plan.created", "plan.task_done", "plan.task_undone",
   "reward.goal_set", "reward.redeem_requested", "reward.spent", "reward.adjusted", "reward.revoked",
@@ -35,6 +36,8 @@ const RE = {
   dev: new RegExp(`^dev_${ULID}$`),
   att: new RegExp(`^att_${ULID}$`),
   imp: new RegExp(`^imp_${ULID}$`),
+  q: new RegExp(`^q_${ULID}$`),
+  txt: new RegExp(`^txt_${ULID}$`),
   sys: /^sys:[a-z0-9-]+$/,
   rel: /^rel_[0-9a-f]{64}$/,
   node: /^[a-z]+(\.[a-z0-9-]+)+$/,
@@ -101,6 +104,15 @@ function keys(o, allowed, required, where) {
   return null;
 }
 
+const TEXT_KEYS = ["schema", "text_id", "learner_id", "created_at", "text"];
+/** schemas/private-text.schema.json；同一份检查用于本机写入和备份读取。 */
+export function privateTextOk(v) {
+  return isObject(v) && !keys(v, TEXT_KEYS, TEXT_KEYS, "文字")
+    && v.schema === "private-text/1" && isStr(v.text_id) && RE.txt.test(v.text_id)
+    && isStr(v.learner_id) && RE.lrn.test(v.learner_id) && isStr(v.created_at) && RE.ts.test(v.created_at)
+    && isStr(v.text) && v.text.length > 0 && codePoints(v.text) <= 500;
+}
+
 const ENVELOPE_REQUIRED = ["schema", "event_id", "learner_id", "device_id", "device_seq", "occurred_at", "actor", "verb", "payload"];
 const ENVELOPE_ALLOWED = [...ENVELOPE_REQUIRED, "attempt_id", "content", "import_batch"];
 const CONTENT_KEYS = ["node_id", "activity_id", "activity_kind", "activity_version", "content_release"];
@@ -150,7 +162,8 @@ export function checkEnvelope(e) {
 /**
  * 每个可摄入动词的范围和允许的 actor（事件规格第 3 节的表）。
  * scope 为 "attempt"：必须带 attempt_id 和 content；为 "none"：两样都不能带。
- * @type {Record<string, {scope: "attempt"|"none", actors: string[]}>}
+ * "source" 只允许可选的 content。
+ * @type {Record<string, {scope: "attempt"|"source"|"none", actors: string[]}>}
  */
 const VERB_RULES = {
   "attempt.started": { scope: "attempt", actors: ["learner"] },
@@ -162,6 +175,10 @@ const VERB_RULES = {
   "attempt.abandoned": { scope: "attempt", actors: ["learner", "system"] },
   "profile.set": { scope: "none", actors: ["caregiver"] },
   "navigator.chosen": { scope: "none", actors: ["learner"] },
+  "question.asked": { scope: "source", actors: ["learner"] },
+  "question.answered": { scope: "none", actors: ["system", "caregiver"] },
+  "question.erased": { scope: "none", actors: ["caregiver"] },
+  "text.erased": { scope: "none", actors: ["learner", "caregiver"] },
 };
 
 /** profile.set 的教材：键是科目，值是允许的教材代号（docs/specs/profile.md 第 1 节）。 */
@@ -180,11 +197,38 @@ export function checkVerb(e) {
     if (!has(e, "content")) return `${e.verb} 必须带 content`;
   } else {
     if (has(e, "attempt_id")) return `${e.verb} 不能带 attempt_id`;
-    if (has(e, "content")) return `${e.verb} 不能带 content`;
+    if (rule.scope === "none" && has(e, "content")) return `${e.verb} 不能带 content`;
   }
   if (!rule.actors.includes(e.actor.type)) return `${e.verb} 的 actor 只能是 ${rule.actors.join(" 或 ")}`;
   const p = e.payload;
   switch (e.verb) {
+    case "question.asked":
+    case "question.answered": {
+      const asked = e.verb === "question.asked";
+      const required = ["question_id", "text_id"];
+      const k = keys(p, [...required, asked ? "node_id" : "model"], required, "payload ");
+      if (k) return k;
+      if (!isStr(p.question_id) || !RE.q.test(p.question_id)) return "question_id 格式不对";
+      if (!isStr(p.text_id) || !RE.txt.test(p.text_id)) return "text_id 格式不对";
+      if (asked) {
+        if (has(p, "node_id") && (has(e, "content") || !isStr(p.node_id) || !RE.node.test(p.node_id))) return "提问的 node_id 不合格";
+      } else if (e.actor.type === "system") {
+        if (e.actor.id !== "sys:navigator") return "只有领航员能以系统身份回答";
+        if (!isStr(p.model) || !p.model.length || codePoints(p.model) > 128) return "model 要有 1～128 个字符";
+      } else if (has(p, "model")) return "家长回答不能带 model";
+      return null;
+    }
+    case "question.erased":
+    case "text.erased": {
+      const question = e.verb === "question.erased";
+      const id = question ? "question_id" : "text_id";
+      const fields = [id, "reason"];
+      const k = keys(p, fields, fields, "payload ");
+      if (k) return k;
+      if (!isStr(p[id]) || !(question ? RE.q : RE.txt).test(p[id])) return `${id} 格式不对`;
+      const reasons = question ? ["requested", "mistake", "other"] : ["requested", "mistake", "other", "orphan", "lost"];
+      return reasons.includes(p.reason) ? null : "reason 不认识";
+    }
     case "attempt.started": {
       const k = keys(p, ["mode", "grader"], ["mode"], "payload ");
       if (k) return k;

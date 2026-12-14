@@ -48,7 +48,7 @@ const zeros = (n) => new Uint8Array(n);
 // ---------------------------------------------------------------- 常量
 test("常量和给家长的话（backup-api.md，规格 3.8 的原文）", () => {
   assert.equal(M.FORMAT, "curio-backup/1");
-  assert.equal(M.MANIFEST, "backup-manifest/1");
+  assert.equal(M.MANIFEST, "backup-manifest/2"); // 6b-1：外壳只写 /2；/1 和 /2 都读（questions.md 第 8 节）
   assert.equal(M.WRITE_ITERATIONS, 600000);
   assert.equal(M.WRITE_CHUNK_SIZE, 1048576);
   assert.deepEqual({ ...M.MESSAGES }, {

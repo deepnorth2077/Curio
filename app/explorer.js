@@ -121,7 +121,7 @@ export function treeHtml(model, o) {
 }
 
 /* ============================================================
-   星球笔记（照原型 noteHTML；错题、提问、信号站这些还没接入正式外壳的部分不搬）
+   星球笔记（照原型 noteHTML；错题还没接入正式外壳不搬。「问领航员」的面板由外壳填进 askslot，#277）
    ============================================================ */
 /** 学段圈 → 知识点卡 lenses 里的年龄段（照原型 AGE_BAND）。 */
 export const AGE_BAND = Object.freeze(["G1-2", "G3-4", "G5-6", "G7-9", "G10-12"]);
@@ -166,6 +166,7 @@ export function noteHtml(p, o) {
       : `<p class="muted small">这个还在做。</p>`}
     <div class="minispec${lit ? "" : " locked"}">${icon(art, t.g, 40, p.seed)}<div><b>图鉴 ${specimenNo(p.no)}</b><small>${lit ? "已收集，这张标本卡会收进图鉴" : "点亮之后，这张标本卡会收进图鉴"}</small></div><a class="wikilink spec-go" href="#metro" data-specjump="${esc(p.id)}">看图鉴</a></div></div>
     ${!o.canStart && o.why ? `<p class="muted small">${esc(o.why)}</p>` : ""}
+    <div class="askslot" data-askslot="${esc(p.id)}"></div>
     ${lenses.length ? `<h2>不同年龄看到的样子</h2><div class="lenses">${lenses.map((l) => `<div class="${l.band === here ? "on" : ""}"><span class="b">${esc(l.band)}</span><span>${esc(l.approach)}</span></div>`).join("")}</div>` : ""}
     ${backlinks}
   </div>`;

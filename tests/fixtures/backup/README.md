@@ -10,6 +10,10 @@
 
 ## 参数
 
+`v2-none.curio` 和 `v2-gzip.curio` 共用明文 `expected-v2-doc.jsonl`。它们的外层仍是 `curio-backup/1`，清单为 `backup-manifest/2`。里面有两条提问、两条署有模型名的回答和四段正文。两份都能用下文的测试密钥解开。`created_at` 为 `2026-11-29T08:20:00.000Z`，分块为 4096 字节，迭代 600000 次。
+
+以下参数对应原来的两份 `/1` 样例。
+
 - 恢复密钥：公开的测试密钥 **`123456`**（规格 2.1）。
 - `iterations` 600000，`chunk_size` 64，`created_at` `2026-11-13T10:30:00.000Z`。
 - `v1-none.curio`：`salt` = 字节 `00 01 … 0f`，`nonce_prefix` = `a0 a1 … a6`。

@@ -43,6 +43,11 @@ CONSTELLATIONS = {
     "chocolate": ("乘法的秘密", [
         ("math.operation.distributive-law", ["act.simulation.chocolate-split-01"]),
     ]),
+    # 乘法结合律（#281）：只做独立试玩页 /preview/cube-count/，还没验收，所以不进 CHART_THEMES，试玩包和首页星图都不收。
+    # 验收通过、卡片改 published 以后，从这里删掉，由正式内容包接手。
+    "cube-count": ("乘法的秘密：连乘", [
+        ("math.operation.associative-law", ["act.simulation.cube-count-01"]),
+    ]),
     # 「0 和 1 之间」：分数、小数、比与百分数（docs/constellations/zero-to-one/index.md）。做完一颗加一颗
     "zero-to-one": ("0 和 1 之间", [
         ("math.fraction.unit-fraction", ["act.simulation.fair-cut-01", "act.quiz.unit-fraction-01"]),

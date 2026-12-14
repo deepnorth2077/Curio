@@ -37,8 +37,9 @@ const nodes = [
 ];
 const count = (s, re) => (s.match(re) || []).length;
 
-test("目录读得对：102 个现行点、9 个退役点", () => {
-  assert.equal(catalog.points.length, 102);
+test("目录读得对：103 个现行点、9 个退役点", () => {
+  // 2026-12-01 加入乘法结合律（math.operation.associative-law，G4、num，前置 1 条，未发布）：现行点 102 → 103
+  assert.equal(catalog.points.length, 103);
   assert.equal(catalog.retired.length, 9);
 });
 
@@ -49,12 +50,12 @@ test("年级 → 学段圈：G1–2、G3–4、G5–6、G7–9、G10–12", () =
 
 test("点按学段、主题分组：手数的字面值", () => {
   const m = buildChart({ catalog, nodes, mastery: null, grade: 3 });
-  assert.equal(m.points.length, 102);
+  assert.equal(m.points.length, 103);
   const n = (theme, band) => (m.consById.get(theme + "|" + band) || { points: [] }).points.length;
   // 每一圈的点数
-  assert.deepEqual([0, 1, 2, 3, 4].map((b) => m.points.filter((p) => p.band === b).length), [10, 46, 23, 17, 6]);
+  assert.deepEqual([0, 1, 2, 3, 4].map((b) => m.points.filter((p) => p.band === b).length), [10, 47, 23, 17, 6]);
   // 主题 × 学段
-  assert.deepEqual([0, 1, 2, 3, 4].map((b) => n("num", b)), [5, 15, 8, 1, 0]);
+  assert.deepEqual([0, 1, 2, 3, 4].map((b) => n("num", b)), [5, 16, 8, 1, 0]);
   assert.deepEqual([0, 1, 2, 3, 4].map((b) => n("geo", b)), [4, 13, 1, 0, 0]);
   assert.deepEqual([0, 1, 2, 3, 4].map((b) => n("ene", b)), [0, 2, 6, 7, 3]);
   assert.deepEqual([0, 1, 2, 3, 4].map((b) => n("life", b)), [0, 3, 0, 4, 1]);
@@ -70,7 +71,7 @@ test("点按学段、主题分组：手数的字面值", () => {
 test("已开放：只有 3 张已发布卡的点", () => {
   const m = buildChart({ catalog, nodes, mastery: null, grade: null });
   assert.deepEqual(m.points.filter((p) => p.open).map((p) => p.id).sort(), ["biology.cell.cell-intro", "biology.genetics.chromosome-intro", "biology.genetics.dna-intro"]);
-  assert.equal(m.points.filter((p) => !p.open).length, 99);
+  assert.equal(m.points.filter((p) => !p.open).length, 100);
   // 「有活动」的小火花只给已开放的星
   assert.deepEqual(m.points.filter((p) => p.acts).map((p) => p.id).sort(), ["biology.cell.cell-intro", "biology.genetics.chromosome-intro", "biology.genetics.dna-intro"]);
   // 没有发布包的卡时都是未开放
@@ -130,8 +131,8 @@ test("当前圈：1 年级是第 0 圈，7 年级是第 3 圈，没填资料不�
 test("总览：当前圈画主题轮廓，一个点一颗星", () => {
   const g3 = overviewSvg(buildChart({ catalog, nodes, grade: 3 })).svg;
   assert.equal(count(g3, /class="theme-figure"/g), 8);
-  assert.equal(count(g3, /class="shape-point"/g), 46);
-  assert.equal(count(g3, /data-point="/g), 102);
+  assert.equal(count(g3, /class="shape-point"/g), 47);
+  assert.equal(count(g3, /data-point="/g), 103);
   assert.ok(g3.includes("你在这一圈"));
   const g1 = overviewSvg(buildChart({ catalog, nodes, grade: 1 })).svg;
   assert.equal(count(g1, /class="theme-figure"/g), 3);
@@ -143,15 +144,15 @@ test("总览：当前圈画主题轮廓，一个点一颗星", () => {
   assert.equal(count(none, /class="theme-figure"/g), 0);
   assert.equal(count(none, /band-now/g), 0);
   assert.ok(!none.includes("你在这一圈"));
-  assert.equal(count(none, /data-point="/g), 102);
+  assert.equal(count(none, /data-point="/g), 103);
 });
 
 test("主题轮廓：点比锚点多时也一点一个位置", () => {
   const m = buildChart({ catalog, nodes, grade: 3 });
-  const num = m.consById.get("num|1"); // 15 个点，阶梯只有 13 个锚点
+  const num = m.consById.get("num|1"); // 16 个点，阶梯只有 13 个锚点
   const { pts } = chartShape(num);
-  assert.equal(pts.length, 15);
-  assert.equal(new Set(pts.map((p) => p.join(","))).size, 15);
+  assert.equal(pts.length, 16);
+  assert.equal(new Set(pts.map((p) => p.join(","))).size, 16);
 });
 
 test("点触目标：总览上每个星座的点击半径不小于 34；重叠时取最近的", () => {

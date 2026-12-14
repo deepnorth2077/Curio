@@ -108,6 +108,7 @@ export function projectMastery(events) {
   /** @type {Record<string, {best: Score|null, completed: boolean}>} */
   const acc = {};
   for (const e of events) {
+    if (typeof e.attempt_id !== "string") continue; // 活动里的提问也有 content，但不属于尝试
     const id = e.content && e.content.node_id;
     if (typeof id === "string" && !Object.prototype.hasOwnProperty.call(acc, id)) acc[id] = { best: null, completed: false };
   }

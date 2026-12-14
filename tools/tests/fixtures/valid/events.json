@@ -302,7 +302,6 @@
         "id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC"
       },
       "verb": "question.asked",
-      "attempt_id": "att_0000000000000000000000001W",
       "content": {
         "node_id": "math.number.fraction-intro",
         "activity_id": "act.quiz.fraction-intro-01",
@@ -812,7 +811,7 @@
       "payload": {
         "question_id": "q_0000000000000000000000002Q",
         "text_id": "txt_00000000000000000000000036",
-        "attachment_id": "blob_9a8b7c6d5e4f30219a8b7c6d5e4f30219a8b7c6d5e4f30219a8b7c6d5e4f3021"
+        "node_id": "science.space.moon-phases"
       }
     }
   },
@@ -888,6 +887,20 @@
         "question_id": "q_0000000000000000000000002N",
         "text_id": "txt_00000000000000000000000037"
       }
+    }
+  },
+  {
+    "name": "question.erased",
+    "data": {
+      "schema": "event/2",
+      "event_id": "evt_0000000000000000000000002Z",
+      "learner_id": "lrn_01H8ZK6P3M9Q2W5E8R7T4VY0XC",
+      "device_id": "dev_04M9Q2W5E8R7T4V6Y0XCA3BDFK",
+      "device_seq": 151,
+      "occurred_at": "2026-11-06T20:15:00.000Z",
+      "actor": { "type": "caregiver", "id": "cg_02K9M4P7Q3R5T8V6WY0XCA1BDE" },
+      "verb": "question.erased",
+      "payload": { "question_id": "q_0000000000000000000000002N", "reason": "requested" }
     }
   },
   {

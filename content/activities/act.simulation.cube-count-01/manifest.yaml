@@ -1,0 +1,18 @@
+id: act.simulation.cube-count-01
+contract: activity/1.2
+kit: 2
+station_count: 3
+type: simulation
+version: 1
+title: 帮小算数方块
+targets: [math.operation.associative-law]
+age_band: G3-4
+entry: index.html
+duration_min: 12
+pedagogy: explain
+capabilities: [pointer, keyboard, audio]
+misconceptions: [left-to-right-only, regroup-changes, times-distribute, multiply-both]
+emits: [predicted, observed]
+author: {model: Claude Opus 5.5 (claude-opus-5-5), prompt_ref: prompts/act.simulation.cube-count-01.md}
+review: pending
+# END OF FILE

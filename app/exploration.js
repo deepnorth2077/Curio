@@ -1,4 +1,5 @@
 // One verified release entry, one opaque iframe, one ordered stream of local writes.
+import { groupAttempts, attemptRule } from "../kernel/js/mastery.js";
 import { assemble, localReceipt } from "./session.js";
 import { validPalette, resolvePalette } from "./theme.js";
 
@@ -44,6 +45,39 @@ export function stationCount(id, manifest) {
 }
 export const supportedExploration = (id, manifest) => stationCount(id, manifest) > 0;
 
+/** 星球页和 AI 共用同一批已发布、可进入的活动，保留知识点卡上的顺序。 */
+export function activityChoices(node, activities) {
+  return (node.activities ?? []).map((id) => activities.get(id))
+    .filter((a) => a && (a.module || (a.entry.kind === "quiz" && a.def)));
+}
+
+export const firstExploration = (choices) => choices.find((activity) => activity.module);
+
+/**
+ * 合格尝试里已保存的站包括中途退出前完成的站。通关只认单独的结束事件。
+ * 按活动 id 重建，不看 activity_version（docs/specs/navigators.md 第 6 节、slice-5a）：模块改了字节加版本，舰长做过的站照样算；
+ * 站号超出当前模块站数的不算。要让旧进度失效的大改，出新的活动 id。
+ */
+export function explorationProgress(events, learnerId, activityId, manifest) {
+  const stations = new Set(), count = stationCount(activityId, manifest);
+  for (const attempt of groupAttempts(events).values()) {
+    const first = attempt[0];
+    const content = first.content;
+    if (first.learner_id !== learnerId || content?.activity_id !== activityId ||
+        content.activity_kind !== "simulation" || attemptRule(attempt)) continue;
+    if (attempt[attempt.length - 1].verb === "attempt.completed") {
+      // 较早的记录只有整次完成。各站当时必须依次走完，重进时应能任选一站。
+      return { doneStations: Array.from({ length: count }, (_, i) => i + 1), activityCompleted: true };
+    }
+    for (const e of attempt) {
+      const value = e.payload.value;
+      if (e.verb === "sim.observed" && e.payload.observable === "station.completed" &&
+          Number.isInteger(value) && value >= 1 && value <= count) stations.add(value);
+    }
+  }
+  return { doneStations: [...stations].sort((a,b) => a-b), activityCompleted: false };
+}
+
 const policy = [
   "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",
   "img-src data:", "base-uri 'none'", "form-action 'none'", "connect-src 'none'",
@@ -78,7 +112,7 @@ export function navigatorPayload(n) {
 export function mountExploration({
   container, manifest, html, session, ids, now, content, mode = "first",
   doneStations = [], activityCompleted = false, onStatus = () => {}, navigator = null,
-  scheme = "light", palette = null, muted = false,
+  scheme = "light", palette = null, muted = false, onQuestion = null,
 }) {
   const contract = manifest.contract;
   const count = stationCount(manifest.id, manifest);
@@ -89,6 +123,8 @@ export function mountExploration({
       !manifest.emits.includes("observed")) throw new Error("活动清单和入口不符");
   // 选好的领航员（docs/specs/navigators.md 第 6 节）：外壳核对过哈希、按白名单查过、去掉了最外层 <svg>。形状不对就不发
   const pilot = navigatorPayload(navigator);
+  // 提问只接 1.2 模块（questions.md 第 5 节）：外壳给了接收的地方才告诉模块能问
+  const questions = contract === "activity/1.2" && typeof onQuestion === "function";
   const srcdoc = isolatedDocument(html);
   const doc = container.ownerDocument;
   let curScheme = scheme === "dark" ? "dark" : "light";
@@ -116,15 +152,16 @@ export function mountExploration({
   let queue = Promise.resolve();
   let timer, animation, pendingHeight;
 
-  // Both the event ID and device_seq are assigned at the front of this queue.
+  // The event ID is assigned at the front of this queue; device_seq when the committer reaches it,
+  // so a question saved from the side panel in between cannot take the same number (#277).
   async function write(verb, payload) {
     const event_id = ids.event(), occurred_at = now(), identity = session.identity;
-    const raw = assemble({
-      event_id, occurred_at, device_seq: session.committer.nextSeq, identity,
+    const source = (device_seq) => assemble({
+      event_id, occurred_at, device_seq, identity,
       actor: { type: "learner", id: identity.learner_id }, verb, attempt_id: attempt, content, payload,
     });
     try {
-      await session.committer.submit(raw, localReceipt(event_id, now()));
+      await session.committer.submit(source, localReceipt(event_id, now()));
     } catch (error) {
       // Do not let another activity claim a sequence after an uncertain transaction.
       session.committer.freeze();
@@ -177,7 +214,7 @@ export function mountExploration({
       frame.contentWindow.postMessage({
         contract, type: "init", payload: {
           age_band: manifest.age_band, lang: "zh-CN", phase: "observe",
-          completed_stations: previous, activity_completed: activityCompleted, question_available: false,
+          completed_stations: previous, activity_completed: activityCompleted, question_available: questions,
           ...(pilot ? { navigator: pilot } : {}),
           ...(contract === "activity/1.2" ? { scheme: curScheme, palette: { ...curPalette }, muted: curMuted } : {}),
         },
@@ -219,6 +256,9 @@ export function mountExploration({
       return;
     }
     if (m.type === "resize" && exact(p, ["h"])) { resize(p.h); return; }
+    // 孩子的提问交给外壳（questions.md 第 4、5 节）：领过星卡的重玩也能问，所以不看 attempt
+    if (m.type === "note_question" && questions && exact(p, ["text"]) && typeof p.text === "string" &&
+        (phase === "active" || phase === "completed")) { onQuestion(p.text); return; }
     // No handler for state, transient lesson observations, private text, AI, or grading.
     if (phase !== "active" || !attempt) return;
     if (m.type === "event" && exact(p, ["verb", "result"]) && p.verb === "observed" && manifest.emits.includes(p.verb)) {

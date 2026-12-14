@@ -44,7 +44,7 @@
 | --- | --- |
 | `completed_stations` | 已完成站号的数组。宿主按当前孩子和活动 ID 从有效尝试重建，并按当前站数过滤。空数组从头开始。 |
 | `activity_completed` | 已经领过本活动的星卡。最后一站完成和领星卡可以分两次访问。 |
-| `question_available` | 能否接收提问。正式入口给 `false`，模块隐藏提问按钮。 |
+| `question_available` | 能否接收提问。1.1 模块（生命座三颗）给 `false`，模块隐藏提问按钮。1.2 模块从 6b-2 起给 `true`（#277，`docs/specs/questions.md` 第 5 节）：模块发 `note_question {text}`，外壳先把问题存下，再问领航员，问答显示在活动外面的面板里。 |
 
 正式宿主只接受来自当前沙箱窗口、匹配活动所声明契约和运行阶段的消息。三个四站活动各自完成一站时发 `event`，载荷为 `{verb:"observed",result:{station:1,item:"station-complete"}}`，其中站号按顺序从 1 到 4。每个新完成的站只记录一次。站齐后领星卡的 `complete` 结束尝试。已领星卡的重玩全程保留在模块内。频繁变化的读数和画面高度都不产生站点记录。
 

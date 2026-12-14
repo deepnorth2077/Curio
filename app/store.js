@@ -11,21 +11,25 @@
 //   imports   版本 2 加。本机的导入记录（import-record/1），主键 batch_id。
 //   archive   版本 2 加。恢复时从备份带过来的收据和导入记录 {kind, v}，自增主键，只追加。
 //   releases  版本 2 加。用过的发布包 {release_id, raw}，主键 release_id。
+//   texts     版本 3 加。私人文字 private-text/1，主键 text_id。
 // 每个方法只用一个事务，只在事务 complete 以后 resolve；abort、error 时 reject。写事务都要求 durability: "strict"。
 // 方法的语义和 app/test/fake-backup-store.js 一样。
 
+import { codePoints, privateTextOk } from "../kernel/js/validate.js";
+
 export const DB_NAME = "curio";
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 const INBOX = "inbox";
 const RECEIPTS = "receipts";
 const META = "meta";
 const IMPORTS = "imports";
 const ARCHIVE = "archive";
 const RELEASES = "releases";
+const TEXTS = "texts";
 const SAME_FILE = ["file_created_at", "file_device_id", "file_salt", "file_learner_id"];
 
 /**
- * 升级（规格 5.1）：只加东西，不改旧仓库。按 oldVersion 分支：0 → 建全部仓库；1 → 只建版本 2 新加的三个。
+ * 按 oldVersion 依次补建每一版增加的仓库，原有的记录和自增主键都保留。
  * 单独导出，好在 Node 里用一个记下调用的假 db 测分支（app/test/store-upgrade.test.js）。
  * @param {{createObjectStore: (name: string, opts?: IDBObjectStoreParameters) => unknown}} db
  * @param {number} oldVersion
@@ -41,6 +45,7 @@ export function upgrade(db, oldVersion) {
     db.createObjectStore(ARCHIVE, { autoIncrement: true });
     db.createObjectStore(RELEASES, { keyPath: "release_id" });
   }
+  if (oldVersion < 3) db.createObjectStore(TEXTS, { keyPath: "text_id" });
 }
 
 /**
@@ -142,18 +147,43 @@ export async function openStore(opts = {}) {
      * 事务里先读出当前值，不等于 device_seq 就中止。
      * @param {string} raw
      * @param {{event_id: string}} receipt
+     * @param {{putTexts?: any[], deleteTexts?: string[]}} [changes]
      */
-    commit(raw, receipt) {
-      let seq;
-      try { seq = JSON.parse(raw).device_seq; } catch { return Promise.reject(new Error("原始文字不是 JSON")); }
-      return run(db, [INBOX, RECEIPTS, META], "readwrite", (tx, abort) => {
+    commit(raw, receipt, { putTexts = [], deleteTexts = [] } = {}) {
+      let event;
+      try { event = JSON.parse(raw); } catch { return Promise.reject(new Error("原始文字不是 JSON")); }
+      const seq = event.device_seq;
+      if (event.event_id !== receipt.event_id) return Promise.reject(new Error("收据和原文不是同一条事件"));
+      if (putTexts.some((v) => !privateTextOk(v) || v.learner_id !== event.learner_id)) {
+        return Promise.reject(new Error("文字格式或所属舰长不对"));
+      }
+      if (event.verb === "question.asked" || event.verb === "question.answered") {
+        const body = putTexts.find((v) => v.text_id === event.payload.text_id);
+        if (!body || (event.verb === "question.asked" && codePoints(body.text) > 200)) {
+          return Promise.reject(new Error("文字和提问事件对不上"));
+        }
+      }
+      return run(db, [INBOX, RECEIPTS, META, TEXTS], "readwrite", (tx, abort) => {
         const m = tx.objectStore(META);
+        if (putTexts.length || deleteTexts.length) got(m.get("identity"), (me) => {
+          if (event.learner_id !== me?.learner_id) abort("文字不属于这台设备的舰长");
+        });
         got(m.get("nextSeq"), (v) => {
           if (v !== seq) { abort(`存储里的下一个序号是 ${v}，不是 ${seq}`); return; }
           tx.objectStore(INBOX).add(raw);
           tx.objectStore(RECEIPTS).add(receipt);
+          const texts = tx.objectStore(TEXTS);
+          for (const v of putTexts) texts.add(v);
+          for (const id of deleteTexts) texts.delete(id);
           m.put(seq + 1, "nextSeq");
         });
+      });
+    },
+    /** 幂等清理；调用方只传已接收事件判定为已删除的文字编号。 */
+    deleteTexts(ids) {
+      return run(db, [TEXTS], "readwrite", (tx) => {
+        const texts = tx.objectStore(TEXTS);
+        for (const id of ids) texts.delete(id);
       });
     },
 
@@ -164,8 +194,8 @@ export async function openStore(opts = {}) {
      * @returns {Promise<any>}
      */
     snapshot() {
-      return run(db, [INBOX, RECEIPTS, META, IMPORTS, ARCHIVE, RELEASES], "readonly", (tx, _abort, set) => {
-        const out = { identity: null, nextSeq: null, inbox: [], receipts: [], imports: [], archive: [], releases: [], recoveryKey: null, restoring: null, lastBackup: null };
+      return run(db, [INBOX, RECEIPTS, META, IMPORTS, ARCHIVE, RELEASES, TEXTS], "readonly", (tx, _abort, set) => {
+        const out = { identity: null, nextSeq: null, inbox: [], receipts: [], imports: [], archive: [], releases: [], texts: [], recoveryKey: null, restoring: null, lastBackup: null };
         const m = tx.objectStore(META);
         got(m.get("identity"), (v) => { out.identity = v ? { learner_id: v.learner_id, device_id: v.device_id } : null; });
         got(m.get("nextSeq"), (v) => { out.nextSeq = typeof v === "number" ? v : null; });
@@ -175,6 +205,7 @@ export async function openStore(opts = {}) {
         got(tx.objectStore(INBOX).getAll(), (v) => { out.inbox = v; });
         got(tx.objectStore(RECEIPTS).getAll(), (v) => { out.receipts = v; });
         got(tx.objectStore(IMPORTS).getAll(), (v) => { out.imports = v; });
+        got(tx.objectStore(TEXTS).getAll(), (v) => { out.texts = v; }); // 主键顺序
         got(tx.objectStore(ARCHIVE).getAll(), (v) => { out.archive = v.map((a) => ({ kind: a.kind, v: a.v })); });
         got(tx.objectStore(RELEASES).getAll(), (v) => { out.releases = v.map((r) => ({ release_id: r.release_id, raw: r.raw })); });
         set(out);
@@ -239,14 +270,14 @@ export async function openStore(opts = {}) {
     restoreBatch(items, ownSeqMax) {
       if (!Array.isArray(items) || items.length > 500) return Promise.reject(new Error("一批最多 500 项"));
       if (!Number.isInteger(ownSeqMax) || ownSeqMax < 0) return Promise.reject(new Error("ownSeqMax 要是非负整数"));
-      return run(db, [INBOX, RECEIPTS, META, ARCHIVE, RELEASES], "readwrite", (tx, abort) => {
+      return run(db, [INBOX, RECEIPTS, META, ARCHIVE, RELEASES, TEXTS], "readwrite", (tx, abort) => {
         const m = tx.objectStore(META);
         got(m.get("restoring"), (cur) => {
           if (!cur) { abort("没有 restoring 标记就写恢复批次"); return; }
           const inbox = tx.objectStore(INBOX), rc = tx.objectStore(RECEIPTS), ar = tx.objectStore(ARCHIVE), rel = tx.objectStore(RELEASES);
           for (const it of items) {
-            const kinds = ["inbox", "archive", "release"].filter((k) => it[k] !== undefined);
-            if (kinds.length !== 1) { abort("每项正好是 inbox、archive、release 之一"); return; }
+            const kinds = ["inbox", "archive", "release", "text"].filter((k) => it[k] !== undefined);
+            if (kinds.length !== 1) { abort("每项正好是 inbox、archive、release、text 之一"); return; }
             if (it.inbox !== undefined) {
               if (typeof it.inbox !== "string") { abort("inbox 是原文字符串"); return; }
               inbox.add(it.inbox);
@@ -259,6 +290,9 @@ export async function openStore(opts = {}) {
             } else if (it.archive !== undefined) {
               if (!["receipt", "import"].includes(it.archive.kind)) { abort("archive 的 kind 不对"); return; }
               ar.add({ kind: it.archive.kind, v: structuredClone(it.archive.v) });
+            } else if (it.text !== undefined) {
+              if (!privateTextOk(it.text) || it.text.learner_id !== cur.file_learner_id) { abort("恢复的文字不合格"); return; }
+              tx.objectStore(TEXTS).add(it.text);
             } else {
               const { release_id, raw } = it.release;
               if (typeof release_id !== "string" || typeof raw !== "string") { abort("release 是 {release_id, raw}"); return; }

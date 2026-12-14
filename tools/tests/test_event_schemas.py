@@ -33,7 +33,7 @@ VERBS = [
     "poe.predicted", "poe.explained",
     "sim.adjusted", "sim.observed",
     "item.answered", "hint.used", "answer.revealed", "reflection.written",
-    "question.asked", "question.answered",
+    "question.asked", "question.answered", "question.erased",
     "repair.opened", "repair.linked", "repair.practiced", "repair.resolved",
     "plan.created", "plan.task_done", "plan.task_undone",
     "reward.goal_set", "reward.redeem_requested", "reward.spent",
@@ -57,7 +57,8 @@ ACTOR_ALLOWED = {
     "answer.revealed": ("learner",),
     "reflection.written": ("learner",),
     "question.asked": ("learner",),
-    "question.answered": ("learner", "caregiver"),
+    "question.answered": ("system", "caregiver"),
+    "question.erased": ("caregiver",),
     "repair.opened": ("learner", "system"),
     "repair.linked": ("learner", "caregiver", "system"),
     "repair.practiced": ("learner",),
@@ -93,8 +94,9 @@ SCOPE = {
     "hint.used": dict(attempt=True, content=True),
     "answer.revealed": dict(attempt=True, content=True),
     "reflection.written": dict(attempt=True, content=True),
-    "question.asked": dict(attempt=None, content=None),
+    "question.asked": dict(attempt=False, content=None),
     "question.answered": dict(attempt=False, content=False),
+    "question.erased": dict(attempt=False, content=False),
     "repair.opened": dict(attempt=None, content=None),
     "repair.linked": dict(attempt=False, content=False),
     "repair.practiced": dict(attempt=False, content=False),
@@ -127,6 +129,7 @@ VERB_VALID_FIXTURE = {
     "reflection.written": "reflection.written",
     "question.asked": "question.asked",
     "question.answered": "question.answered",
+    "question.erased": "question.erased",
     "repair.opened": "repair.opened-item",
     "repair.linked": "repair.linked",
     "repair.practiced": "repair.practiced",
@@ -323,6 +326,9 @@ class CurioSchemaFixtureTests(unittest.TestCase):
             for atype in ALL_ACTOR_TYPES:
                 data = copy.deepcopy(base)
                 data["actor"] = {"type": atype, "id": FIXED_ACTOR_IDS[atype]}
+                if verb == "question.answered" and atype == "system":
+                    data["actor"]["id"] = "sys:navigator"
+                    data["payload"]["model"] = "test-model"
                 with self.subTest(verb=verb, actor_type=atype):
                     if atype in allowed:
                         validator.validate(data)  # 应通过
@@ -368,7 +374,7 @@ class CurioSchemaFixtureTests(unittest.TestCase):
                     checked_present += 1
         # 防止以后悄悄跳过：实际检查次数必须等于按 SCOPE 表手算的数。
         self.assertEqual(checked_missing, 22, "「必须有却缺了」检查次数不对")
-        self.assertEqual(checked_present, 30, "「不该有却带了」检查次数不对")
+        self.assertEqual(checked_present, 33, "「不该有却带了」检查次数不对")
 
     # ------------------------------------------------ 按表驱动：多余字段
 
