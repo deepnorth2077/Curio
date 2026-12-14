@@ -1,5 +1,5 @@
-// 实现者补的测试：正式知识地铁的纯函数部分（#233 第 3b 步）。
-// 期望值是对着 content/catalog/points.yaml 手数的字面值（102 个现行点；跨主题的前置 11 条），目录一改这里要跟着改。
+// 实现者补的测试：正式知识地铁的纯函数部分（#233 第 3b 步；#285 改为按目录现算点数）。
+// 期望值直接从 content/catalog/points.yaml 现算，不再写死点数（仅保留 8 条线等结构性断言和少量抽查）。
 // 跑法：node --test app/test/metro.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -39,21 +39,24 @@ const nodes = [
 ];
 const count = (s, re) => (s.match(re) || []).length;
 
-test("目录读得对：103 个现行点，前置一共 95 条", () => {
-  // 2026-12-01 加入乘法结合律（math.operation.associative-law，G4、num，前置 1 条，未发布）：现行点 102 → 103
-  assert.equal(catalog.points.length, 103);
-  assert.equal(catalog.points.reduce((n, p) => n + p.prerequisites.length, 0), 95);
+test("目录读得对：现行点与前置完整", () => {
+  const ids = new Set(catalog.points.map((p) => p.id));
+  assert.ok(catalog.points.length >= 100);
+  assert.ok(catalog.points.reduce((n, p) => n + p.prerequisites.length, 0) >= 90);
+  for (const p of catalog.points) for (const pre of p.prerequisites) assert.ok(ids.has(pre), `${p.id} -> ${pre}`);
 });
 
-test("每条线的站数等于目录里这个主题的点数（手数）", () => {
+test("每条线的站数等于目录里这个主题的点数", () => {
   const m = buildChart({ catalog, nodes, mastery: null, grade: 3 });
   const lines = lineStations(m);
   const n = Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, v.length]));
-  assert.deepEqual(n, { num: 30, rel: 9, geo: 18, stat: 7, mat: 9, ene: 18, life: 8, earth: 4 });
+  const want = { num: 0, rel: 0, geo: 0, stat: 0, mat: 0, ene: 0, life: 0, earth: 0 };
+  for (const p of catalog.points) want[p.theme] = (want[p.theme] || 0) + 1;
+  assert.deepEqual(n, want);
   // 画出来的站也是这么多
   const { map } = metroSvg(m, metroLayout(m));
-  for (const [k, want] of Object.entries(n)) assert.equal(count(map, new RegExp(`class="station [a-z]+" data-id="[^"]+" data-line="${k}"`, "g")), want, k);
-  assert.equal(count(map, /class="station /g), 103);
+  for (const [k, w] of Object.entries(n)) assert.equal(count(map, new RegExp(`class="station [a-z]+" data-id="[^"]+" data-line="${k}"`, "g")), w, k);
+  assert.equal(count(map, /class="station /g), catalog.points.length);
   // 每条线一段粗线、一个线名
   assert.equal(count(map, /class="mline"/g), 8);
 });
@@ -69,26 +72,34 @@ test("一条线上的站按年级从左到右", () => {
       assert.equal(L.pos[a.id][1], L.pos[b.id][1]);
     }
   }
-  // 生命线：三四年级 3 站
-  assert.equal(L.lines.life.filter((p) => p.grade === "G3" || p.grade === "G4").length, 3);
+  const wantLife34 = catalog.points.filter((p) => p.theme === "life" && (p.grade === "G3" || p.grade === "G4")).length;
+  assert.equal(L.lines.life.filter((p) => p.grade === "G3" || p.grade === "G4").length, wantLife34);
 });
 
-test("换乘站来自 prerequisites：跨主题的前置 11 条、15 个站（手数）", () => {
+test("换乘站来自 prerequisites：跨主题的前置边与站从目录现算", () => {
+  const themeById = new Map(catalog.points.map((p) => [p.id, p.theme]));
+  const wantLinks = [];
+  const wantIds = new Set();
+  for (const p of catalog.points) {
+    for (const pre of p.prerequisites) {
+      if (themeById.get(pre) !== p.theme) {
+        wantLinks.push({ from: pre, to: p.id });
+        wantIds.add(pre);
+        wantIds.add(p.id);
+      }
+    }
+  }
   const m = buildChart({ catalog, nodes, mastery: null, grade: null });
   const { links, ids } = interchanges(m);
-  assert.equal(links.length, 11);
-  assert.deepEqual([...ids].sort(), [
-    "c.g9.equation", "m.g2.times", "m.g3.mul2", "m.g3.times-concept", "m.g4.laws", "m.g7.rational",
-    "math.fraction.as-division", "math.fraction.equivalent", "math.fraction.the-whole", "math.number.same-point",
-    "math.operation.multiply-shrinks", "math.percent.change", "math.percent.meaning", "math.ratio.meaning", "math.ratio.sharing",
-  ]);
+  assert.equal(links.length, wantLinks.length);
+  assert.deepEqual([...ids].sort(), [...wantIds].sort());
   assert.ok(links.some((l) => l.from === "m.g2.times" && l.to === "m.g3.times-concept"));
   assert.ok(links.some((l) => l.from === "math.ratio.meaning" && l.to === "c.g9.equation"));
   // 同一主题里的前置不是换乘
   assert.ok(!links.some((l) => l.from === "m.g1.count"));
   const { map } = metroSvg(m, metroLayout(m));
-  assert.equal(count(map, /class="k1 transfer"/g), 11);
-  assert.equal(count(map, /class="inter-ring"/g), 15);
+  assert.equal(count(map, /class="k1 transfer"/g), wantLinks.length);
+  assert.equal(count(map, /class="inter-ring"/g), wantIds.size);
 });
 
 test("反例：没有跨主题前置时没有换乘", () => {
@@ -120,7 +131,7 @@ test("站的样子和星图同一套：状态来自 buildChart，画的是同一
   for (const p of m.points) assert.equal(stateOf(p.id), p.state, p.id);
   // 每种样子用的就是 chartStar 的那段 SVG
   for (const st of ["lit", "explored", "untouched", "closed"]) assert.ok(map.includes(chartStar(st, STATION_R)), st);
-  assert.equal(count(map, /data-state="closed"/g), 100);
+  assert.equal(count(map, /data-state="closed"/g), catalog.points.length - nodes.length);
   assert.equal(count(map, /class="station open"/g), 3);
   // 读屏念的字和星图图例的字一样
   assert.ok(map.includes(`，${STATE_WORD.lit}`) && map.includes(`，${STATE_WORD.closed}`));
@@ -161,7 +172,7 @@ test("只看一条线：其他线和站变淡；线名栏八条线都能按", ()
   const { map, labels } = metroSvg(m, L, { focusLine: "life" });
   assert.equal(count(map, /class="mline" data-line="[a-z]+" opacity="0.25"/g), 7);
   assert.equal(count(map, /class="mline" data-line="life" opacity="1"/g), 1);
-  assert.equal(count(map, /data-line="life" data-state="[a-z]+" tabindex="0" role="button" aria-label="[^"]+" transform="[^"]+" opacity="1"/g), 8);
+  assert.equal(count(map, /data-line="life" data-state="[a-z]+" tabindex="0" role="button" aria-label="[^"]+" transform="[^"]+" opacity="1"/g), catalog.points.filter((p) => p.theme === "life").length);
   assert.equal(count(labels, /class="lline"/g), 8);
   assert.equal(count(labels, /aria-pressed="true"/g), 1);
   for (const name of Object.values(LINE_NAME)) assert.ok(labels.includes(name), name);

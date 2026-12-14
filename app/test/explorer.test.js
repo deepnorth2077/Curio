@@ -1,5 +1,5 @@
-// 实现者补的测试：知识索引和星球笔记的纯函数（#233，Luka 2026-11-22）。
-// 期望值是对着 content/catalog/points.yaml 手数的字面值（102 个现行点，数学 63、科学 39，28 个星座；退役 9 条），目录一改这里要跟着改。
+// 实现者补的测试：知识索引和星球笔记的纯函数（#233，Luka 2026-11-22；#285 改为按目录现算点数）。
+// 期望值直接从 content/catalog/points.yaml 现算，不再写死点数（仅保留 28 个星座等结构性断言和少量抽查）。
 // 跑法：node --test app/test/explorer.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -31,37 +31,40 @@ function readCatalog() {
   return out;
 }
 const catalog = readCatalog();
+const MATH_THEMES = new Set(["num", "rel", "geo", "stat"]);
+const bandOf = (grade) => { const n = Number(String(grade).slice(1)); return n <= 2 ? 0 : n <= 4 ? 1 : n <= 6 ? 2 : n <= 9 ? 3 : 4; };
+const noOf = (id) => catalog.points.findIndex((p) => p.id === id) + 1;
+const wantMath = catalog.points.filter((p) => MATH_THEMES.has(p.theme)).length;
+const wantSci = catalog.points.length - wantMath;
 /** 已开放的星：一颗点亮、一颗探过，其余没开放。 */
 const nodes = [{ id: "math.decimal.tenths", activities: ["act.x"] }, { id: "math.fraction.unit-fraction", activities: ["act.y"] }];
 const mastery = { nodes: { "math.decimal.tenths": { state: "lit" }, "math.fraction.unit-fraction": { state: "explored" } } };
 const model = buildChart({ catalog, nodes, mastery, grade: 3 });
 const aliases = aliasIndex(catalog, model.byId);
 
-test("目录读对了：103 个现行点、9 条退役", () => {
-  // 2026-12-01 加入乘法结合律（math.operation.associative-law，G4、num，前置 1 条，未发布）：现行点 102 → 103
-  assert.equal(catalog.points.length, 103);
-  assert.equal(catalog.retired.length, 9);
+test("目录读对了：现行点与退役点完整，含已知抽查点", () => {
+  assert.ok(catalog.points.length >= 100);
+  assert.ok(catalog.retired.length >= 9);
+  for (const p of catalog.points) assert.ok(p.id && p.title && p.grade && p.theme, p.id);
+  for (const id of ["m.g1.count", "math.decimal.tenths", "math.operation.associative-law"]) {
+    assert.ok(catalog.points.some((p) => p.id === id), id);
+  }
 });
 
-test("分节：数学 64 颗、科学 39 颗，点亮数从掌握度来", () => {
+test("分节：数学与科学点数从目录现算，点亮数从掌握度来", () => {
   const [math, sci] = explorerTree(model);
-  assert.deepEqual([math.name, math.total, math.lit], ["数学", 64, 1]);
-  assert.deepEqual([sci.name, sci.total, sci.lit], ["科学", 39, 0]);
+  assert.deepEqual([math.name, math.total, math.lit], ["数学", wantMath, 1]);
+  assert.deepEqual([sci.name, sci.total, sci.lit], ["科学", wantSci, 0]);
   assert.equal(math.cons.length + sci.cons.length, 28);
 });
 
-test("分组：每个星座的点数等于目录里的数（手数）", () => {
-  // 主题|学段圈（0 一二年级、1 三四年级、2 五六年级、3 初中、4 高中）→ 点数
-  const want = {
-    "num|0": 5, "geo|0": 4, "stat|0": 1,
-    "num|1": 16, "rel|1": 3, "geo|1": 13, "stat|1": 3,
-    "num|2": 8, "rel|2": 3, "geo|2": 1, "stat|2": 3,
-    "num|3": 1, "rel|3": 2, "rel|4": 1,
-    "mat|1": 5, "ene|1": 2, "life|1": 3, "earth|1": 2,
-    "mat|2": 1, "ene|2": 6, "earth|2": 1,
-    "mat|3": 2, "ene|3": 7, "life|3": 4, "earth|3": 1,
-    "mat|4": 1, "ene|4": 3, "life|4": 1,
-  };
+test("分组：每个星座的点数等于目录里的数", () => {
+  const want = {};
+  for (const p of catalog.points) {
+    const key = `${p.theme}|${bandOf(p.grade)}`;
+    want[key] = (want[key] || 0) + 1;
+  }
+  assert.equal(Object.keys(want).length, 28);
   const got = {};
   for (const s of explorerTree(model)) for (const c of s.cons) got[c.id] = c.total;
   assert.deepEqual(got, want);
@@ -107,18 +110,17 @@ test("搜索：没命中返回空，空白查询也返回空", () => {
 });
 
 test("搜索：主题名、学段名也能找", () => {
-  assert.equal(searchPoints(model, aliases, "统计与概率").length, 7);
-  assert.equal(searchPoints(model, aliases, "高中").length, 6);
+  assert.equal(searchPoints(model, aliases, "统计与概率").length, catalog.points.filter((p) => p.theme === "stat").length);
+  assert.equal(searchPoints(model, aliases, "高中").length, catalog.points.filter((p) => bandOf(p.grade) === 4).length);
 });
 
 test("索引 HTML：当前学段的星座默认展开，叶子带四种样子和年级", () => {
   const html = treeHtml(model, { query: "", isOpen: (c) => c.band === model.currentBand, selected: "math.decimal.tenths", aliases });
-  assert.match(html, /数学星系 · <span class="mono">1\/64<\/span>/);
-  assert.match(html, /科学星系 · <span class="mono">0\/39<\/span>/);
+  assert.match(html, new RegExp(`数学星系 · <span class="mono">1/${wantMath}</span>`));
+  assert.match(html, new RegExp(`科学星系 · <span class="mono">0/${wantSci}</span>`));
   assert.match(html, /data-cons="num\|1" aria-expanded="true"/);
   assert.match(html, /data-cons="num\|0" aria-expanded="false"/);
-  // 三四年级 8 个星座全展开：叶子数 = 16+3+13+3+5+2+3+2
-  assert.equal((html.match(/class="leaf"/g) || []).length, 47);
+  assert.equal((html.match(/class="leaf"/g) || []).length, catalog.points.filter((p) => bandOf(p.grade) === 1).length);
   assert.match(html, /data-node="math\.decimal\.tenths" data-state="lit" aria-current="true"/);
   assert.match(html, /data-node="math\.fraction\.unit-fraction" data-state="explored" aria-current="false"/);
   assert.match(html, /shape-mark closed/);
@@ -164,8 +166,8 @@ test("反向链接：目录里以「谁的几分之几」为前置的四颗星�
 
 test("图鉴编号：目录里的第几个，补齐三位", () => {
   assert.equal(model.byId.get("m.g1.count").no, 1);
-  assert.equal(model.byId.get("math.decimal.tenths").no, 76);
-  assert.equal(model.byId.get("math.fraction.the-whole").no, 84);
+  assert.equal(model.byId.get("math.decimal.tenths").no, noOf("math.decimal.tenths"));
+  assert.equal(model.byId.get("math.fraction.the-whole").no, noOf("math.fraction.the-whole"));
   assert.equal(specimenNo(84), "No.084");
   assert.equal(specimenNo(1), "No.001");
   assert.equal(specimenNo(102), "No.102");
@@ -212,7 +214,7 @@ test("笔记：线路可点、信号卡和任务带插图、图鉴提示、不�
   assert.match(html, /<a class="wikilink" href="#metro" data-line="num"><span class="lsw"[^>]*><\/span>数与运算线<\/a>/);
   assert.match(html, /class="signal-card"[\s\S]*<svg viewBox="0 0 100 100" width="100" height="100" class="drawin"/);
   assert.match(html, /class="taskrow"><svg viewBox="0 0 100 100" width="48"/);
-  assert.match(html, /图鉴 No\.076/);
+  assert.match(html, new RegExp(`图鉴 No\\.${String(noOf("math.decimal.tenths")).padStart(3, "0")}`));
   assert.match(html, /class="minispec">/); // 已点亮：不是灰的
   assert.match(html, /已收集/);
   assert.match(html, /不同年龄看到的样子/);
