@@ -118,17 +118,31 @@ body.narrow .lbm{font-size:20px}
 .sm{fill:var(--ink);font-family:var(--f-mono);font-size:15px}
 .ttag{fill:var(--paper)}
 .hitbox{fill:transparent}
+.sm2{fill:var(--ink);font-family:var(--f-mono);font-size:15px}
 body.narrow .lb{font-size:21px} body.narrow .lbg{font-size:20px} body.narrow .ttl{font-size:30px}
 body.narrow .brt{font-size:23px} body.narrow .brd{font-size:20px} body.narrow .tag{font-size:20px}
 body.narrow .scr{font-size:25px} body.narrow .cnt{font-size:19px} body.narrow .bill{font-size:20px}
 body.narrow .billb{font-size:46px} body.narrow .num{font-size:32px} body.narrow .sm{font-size:20px}
+body.narrow .sm2{font-size:16px}
 @media (max-width:520px){ .hint{white-space:normal} }
+/* 顶部醒目目标条 + 紧凑竖向留白（#281 v4） */
+.goalbar{display:flex;align-items:center;gap:10px;padding:8px 16px;background:var(--paper);border-bottom:1px solid var(--rule);color:var(--ink);font-size:16px;line-height:1.4;font-weight:600}
+.goalbar[hidden]{display:none}
+.gbadge{flex:none;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--accent);color:var(--bg);letter-spacing:.03em}
+.gtext{flex:1;min-width:0}
+.gprog{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--text)}
+.gdot{width:9px;height:9px;border-radius:50%;border:1.6px solid var(--accent);display:inline-block}
+.gdot.on{background:var(--accent)}
+.bubble.pop{animation:bpop .55s ease-out}
+@keyframes bpop{0%{box-shadow:0 0 0 2.5px var(--accent)}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.bubble.pop{animation:none}}
+@media (min-width:680px) and (max-height:860px){ svg#stage{max-height:47vh} }
 /* kit:notebook 实验本：.card 里 #stage 下方的一条纸带，一站一页（帮小算数方块第一次做，经验 44） */
-.nb{border-top:1px solid var(--rule);padding:8px 12px 10px;cursor:pointer}
+.nb{border-top:1px solid var(--rule);padding:6px 12px 7px;cursor:pointer}
 .nb-top{display:flex;align-items:center;gap:10px}
 .nb-lab{flex:none;font-size:13px;color:var(--muted);letter-spacing:.04em}
 .nb-more{flex:none;font-size:13px;color:var(--muted)}
-.nb-strip{display:flex;gap:8px;overflow-x:auto;flex:1;min-height:46px;align-items:stretch;padding:2px;scrollbar-width:thin}
+.nb-strip{display:flex;gap:8px;overflow-x:auto;flex:1;min-height:40px;align-items:stretch;padding:2px;scrollbar-width:thin}
 .nb-empty{font-size:13px;color:var(--muted);align-self:center}
 .nb-row{flex:none;display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--rule);border-radius:10px;padding:5px 10px;font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:14px;line-height:1.35;color:var(--ink);max-width:340px}
 .nb-row>svg{width:36px;height:30px;flex:none}
@@ -173,6 +187,7 @@ body:not(.narrow) .nb-more{display:none}
 <div class="wrap">
   <div class="card">
     <header><span class="station" id="station"></span><h1 id="title"></h1></header>
+    <div class="goalbar" id="goalbar" hidden><span class="gbadge">这一步</span><span class="gtext" id="goaltext"></span><span class="gprog" id="goalprog" aria-hidden="true"></span></div>
     <svg id="stage" viewBox="0 0 800 610" tabindex="0" role="application" aria-label="动手区">
       <g id="dyn"></g>
       <g id="fx"><circle id="cue" cx="0" cy="0" r="10" style="display:none"/></g><!-- 提醒环用 CSS 动画，不跟着每帧重画（教训 23） -->
@@ -804,7 +819,7 @@ const MODEL = {
   bills3: [[4, 13, 25], [125, 7, 8], [25, 32]],  // 第 3 站三张货单（设计约定）
   cuts3: { 32: [[30, 2, "+"], [4, 8, "×"], [2, 16, "×"]], 16: [[4, 4, "×"], [2, 8, "×"]] },   // 只有 32、16 能切；16 不给加法切法（设计说明第 5 节）
   bTowerCap: 90,                                 // 货单 B 只画到第 90 层：早已冲出画面顶上（画面约定，不是数）
-  smokeMs: 650, stepMs: 420, stuckMs: 20000, buildSecs: 2.4, sumBackMs: 4000   // 手感约定（毫秒、秒）
+  smokeMs: 650, stepMs: 420, stuckMs: 8000, buildSecs: 2.4, sumBackMs: 4000   // 手感约定（毫秒、秒）
 };
 /* 小算会算什么：严格照真相表「小算会算什么」三条。返回 {ok, v, rows}，rows 是「小算会算」牌上用到的那几行 */
 function robotCan(a, b){
@@ -1002,8 +1017,8 @@ function piecesOf(kind, e, gaps, all){
 // 三把刀（DOM 顺序：层、墙、片）。rest 是刀柄圆钮停的地方，dir 是拖动方向，travel 是走完全程的长度
 const KN = [
   { kind: "layer", rest: [146, 525], dir: [1, 0], travel: 314 },   // 刀刃横躺，和顶面平行，停在左边，往右扫
-  { kind: "wall", rest: [289, 318], dir: [0, 1], travel: 150 },    // 刀刃竖着，和正面平行，停在上方，往下切
-  { kind: "slice", rest: [429, 318], dir: [0, 1], travel: 150 }    // 刀刃竖着，和侧面平行，停在上方另一侧，往下切
+  { kind: "wall", rest: [289, 292], dir: [0, 1], travel: 176 },    // 刀刃竖着，和正面平行，停在上方（抬高避开顶层货签），往下切
+  { kind: "slice", rest: [429, 292], dir: [0, 1], travel: 176 }    // 刀刃竖着，和侧面平行，停在上方另一侧，往下切
 ];
 const knifeAt = i => { const K = KN[i], p = S.k[i].p; return [K.rest[0] + K.dir[0] * K.travel * p, K.rest[1] + K.dir[1] * K.travel * p]; };
 const knifeFree = i => S.mode === "act1" && !S.k.some(k => k.auto) && !S.k[i].back;
@@ -1030,15 +1045,23 @@ function previewLines(kind){   // 按住刀柄时这把刀会切开的几道浅�
 function drawKnife(i){   // 刀柄在圆钮下面接着刀刃；刀刃是一片薄板，和要切出的面平行
   const K = KN[i], [gx, gy] = knifeAt(i), bc = S.heroK === i ? "bladeA" : "blade";
   const edges = (pts, sd) => P(pts.map((q, j) => { const n = pts[(j + 1) % pts.length]; return Sk.line(q[0], q[1], n[0], n[1], sd + j, .25); }).join(""), "k1");
-  let bl, hd;
-  if (K.kind === "layer"){ bl = [[gx + 36, gy], [gx + 88, gy], [gx + 116, gy - 20], [gx + 64, gy - 20]]; hd = [gx - 18, gy - 7, 54, 14]; }
-  else if (K.kind === "wall"){ bl = [[gx - 40, gy + 46], [gx + 40, gy + 46], [gx + 40, gy + 88], [gx - 40, gy + 88]]; hd = [gx - 8, gy - 12, 16, 58]; }
-  else { bl = [[gx - 14, gy + 52], [gx + 14, gy + 32], [gx + 14, gy + 72], [gx - 14, gy + 92]]; hd = [gx - 8, gy - 12, 16, 54]; }
+  let bl, hd, eds;
+  if (K.kind === "layer"){
+    bl = [[gx + 36, gy], [gx + 88, gy], [gx + 116, gy - 20], [gx + 64, gy - 20]];
+    hd = [gx - 18, gy - 7, 54, 14];
+    eds = [[bl[1], bl[2]]];
+  } else if (K.kind === "wall"){
+    bl = [[gx - 36, gy + 44], [gx + 36, gy + 44], [gx + 36, gy + 74], [gx, gy + 94], [gx - 36, gy + 74]];
+    hd = [gx - 8, gy - 12, 16, 56];
+    eds = [[bl[2], bl[3]], [bl[3], bl[4]]];
+  } else {
+    bl = [[gx - 14, gy + 48], [gx + 14, gy + 28], [gx + 14, gy + 64], [gx, gy + 90], [gx - 14, gy + 82]];
+    hd = [gx - 8, gy - 12, 16, 54];
+    eds = [[bl[2], bl[3]], [bl[3], bl[4]]];
+  }
   let s = `<rect x="${r1(hd[0])}" y="${r1(hd[1])}" width="${hd[2]}" height="${hd[3]}" rx="5" class="papr"/>` + P(box(hd[0], hd[1], hd[2], hd[3], 610 + i * 4, .3), "k1") +
     `<path d="${pth(bl)}" class="${bc}"/>` + edges(bl, 620 + i * 5);
-  const edge = K.kind === "layer" ? [bl[1], bl[2]] : [bl[0], bl[1]].map((q, j) => K.kind === "wall" ? [bl[j][0], bl[j][1] + 42] : q);   // 刃口：切进方块的那条边描粗，一看就是刀（独立审查建议 2）
-  const ed = K.kind === "slice" ? [[gx - 14, gy + 92], [gx + 14, gy + 72]] : edge;
-  s += P(Sk.line(ed[0][0], ed[0][1], ed[1][0], ed[1][1], 660 + i, .2), "k", 'stroke-width="3.2"');
+  eds.forEach((ed, j) => { s += P(Sk.line(ed[0][0], ed[0][1], ed[1][0], ed[1][1], 660 + i * 3 + j, .2), "k", 'stroke-width="3.2"'); });
   if (knifeFree(i)) s += grip(gx, gy, K.dir, { on: S.pressK === i, kbd: S.kbd && S.kc === i, seed: 640 + i * 7 });
   return s;
 }
@@ -1056,14 +1079,57 @@ function draw1(){
 }
 function sendState1(){ sendState({ station: 1, cuts: S.cuts.slice(), last: S.last || null }); }
 function readout1(){ const k = S.cuts.length; readout(k < 3 ? `切过 ${k} 种，还差 ${3 - k} 种` : `三种切法都切过`); }
+let relayTimer = 0;
+function clearRelay(){ clearTimeout(relayTimer); relayTimer = 0; }
+function relayCue(posFn, ms){
+  clearRelay();
+  const g = gen;
+  relayTimer = setTimeout(() => {
+    relayTimer = 0;
+    if (g === gen && /^act/.test(S.mode) && !drag && !S.busy){
+      const [x, y, r] = posFn();
+      cueAt(x, y, (r || gripR()) + 2);
+    }
+  }, reduced ? Math.min(ms || 500, 60) : (ms || 500));
+}
+function setGoal(text, done, total, progText){
+  const bar = $("goalbar");
+  if (!text){ bar.hidden = true; return; }
+  $("goaltext").textContent = text;
+  const p = $("goalprog");
+  if (total){
+    let h = "";
+    for (let i = 0; i < total; i++) h += `<i class="gdot${i < done ? " on" : ""}"></i>`;
+    p.innerHTML = h + (progText ? `<span>${progText}</span>` : "");
+  } else p.innerHTML = "";
+  bar.hidden = false;
+}
+function sayGuide(html, tone){
+  say(html, tone);
+  const b = $("say");
+  b.classList.remove("pop");
+  void b.offsetWidth;
+  b.classList.add("pop");
+}
+function updateGoal1(){
+  const k = S.cuts.length;
+  if (k === 0) setGoal("拖一把带圆钮的刀，把方块切开", 0, 3, "已试 0 种");
+  else if (k === 1) setGoal(S.got ? "算出 700 块了，再拖另外两把刀试试" : "再拖另一把刀，找小算算得动的切法", 1, 3, "已试 1 种");
+  else setGoal("还差最后一把刀，拖拖看", 2, 3, "已试 2 种");
+}
+function relayKnife1(){
+  if (S.mode !== "act1" || S.cuts.length >= 3) return;
+  const idx = KN.findIndex(K => !S.cuts.includes(K.kind));
+  if (idx >= 0) relayCue(() => [...knifeAt(idx), gripR()], 600);
+}
 function resetS1(){
   Object.assign(S, { split: null, ex: 0, exT: 0, pendingSplit: null, k: KN.map(() => ({ t: 0, p: 0, auto: false, back: false, parked: false })), pressK: null, heroK: null, kc: 0,
     cuts: [], last: null, tagText: {}, got: false, saidSame: false, robotBusy: 0, s1done: false, showN: false, countT0: performance.now(), countStop: null, countShown: -1,
     face: "wait", screen: "？块", lit: false, shakeAt: 0, smokeUntil: 0 });
 }
-function resetStuck(){ S.hl = 0; S.failKey = ""; S.failN = 0; S.lastAct = performance.now(); S.pendingStuck = false; }
+function resetStuck(){ S.hl = 0; S.failKey = ""; S.failN = 0; S.lastAct = S.lastProg = performance.now(); S.pendingStuck = false; }
 function enter1(){   // 开场（不算一站）。「从头玩」也从这里进
-  gen++; S.station = 1; S.mode = "talk"; S.nb = {}; S.guess = S.guess || {}; S.path3 = null; S.split32 = null; S.built = []; S.doneBills = []; S.saidSwap = false; S.guess2 = null;
+  gen++; clearRelay(); setGoal(""); S.station = 1; S.mode = "talk"; S.nb = {}; S.guess = S.guess || {}; S.path3 = null; S.split32 = null; S.built = []; S.doneBills = []; S.saidSwap = false; S.guess2 = null;
   $("notebook").hidden = false; NB.clear(); resetS1(); ghostStop();
   $("station").textContent = "开场"; $("title").textContent = "帮小算数方块"; hint(""); readout(""); disarmCue(); scene("s0");
   say("小算只会牌子上这几样。它一块块数，要数到天黑。");
@@ -1077,7 +1143,7 @@ function enter1(){   // 开场（不算一站）。「从头玩」也从这里�
   });
 }
 function act1(){
-  S.mode = "act1"; scene("s1"); actions([]); hint("拖一把刀，把方块切开"); readout1(); resetStuck(); sendState1();
+  S.mode = "act1"; scene("s1"); actions([]); hint("拖一把刀，把方块切开"); readout1(); updateGoal1(); resetStuck(); sendState1();
   svg.focus({ preventScroll: true }); armCue(() => knifeAt(0)); S.dirty = true;
 }
 REPLAY[1] = () => {   // 重玩第 1 站：清空这一站的页，方块合成一整垛，小算重新数，跳过猜测题
@@ -1117,18 +1183,22 @@ function robotCut(kind){   // 每切一种，实验本记一行，小算马上�
     S.got = true; S.countStop = countNow(); S.dirty = true;
     let flipped = 0;
     NB.rows.forEach((row, i) => { if (row.r.total === ""){ NB.update(i, { total: String(TOTAL1), tot: `一共 ${TOTAL1} 块` }, true); flipped++; } });
-    if (flipped && !S.saidSame){ S.saidSame = true; say("同一垛方块，一块没多没少。"); }
+    if (flipped && !S.saidSame){ S.saidSame = true; sayGuide(S.cuts.length < 3 ? "同一垛方块，一块没多没少。再试最后一把刀。" : "同一垛方块，一块没多没少。"); }
+    else if (!flipped && S.cuts.length < 3) sayGuide("算出 700 了。再拖上面两把刀试试。");
+    updateGoal1(); relayKnife1();
     S.robotBusy--; checkDone1();
   });
 }
 function afterSmoke1(idx){   // 冒烟过后肚子回原样：没算出过就回「？块」接着数，算出过就回「700 块」；那一行马上翻成 700
   S.lit = S.got; S.screen = S.got ? `${TOTAL1} 块` : "？块"; S.dirty = true;
   if (S.got){ S.saidSame = true; NB.update(idx, { total: String(TOTAL1), tot: `一共 ${TOTAL1} 块` }, true); }
+  if (S.cuts.length < 3 && S.mode === "act1") sayGuide(S.cuts.length === 2 ? "这刀算不动。再试最后一把刀。" : "这刀算不动。换一把刀试试。");
+  updateGoal1(); relayKnife1();
   S.robotBusy--; checkDone1();
 }
 function checkDone1(){ if (S.robotBusy === 0 && S.cuts.length === 3 && !S.s1done && S.mode === "act1") finish1(); }
 function finish1(){   // 三种都切过：三行一起亮起，直接出三个回答按钮（维护者定案）。此前全站不出现「乘法结合律」
-  S.s1done = true; S.mode = "talk"; S.pressK = null; hint(""); disarmCue(); ghostStop(); NB.litAll(); $("notebook").classList.add("open"); NB.tidy(); readout1(); observedOnce(1); S.dirty = true;
+  S.s1done = true; S.mode = "talk"; S.pressK = null; clearRelay(); setGoal(""); hint(""); disarmCue(); ghostStop(); NB.litAll(); $("notebook").classList.add("open"); NB.tidy(); readout1(); observedOnce(1); S.dirty = true;
   say("看看这三行，三种切法算出来怎样？"); navFace("waiting");
   const wrong = () => { NB.flashAll(); say("再看看三行最右边的数。", "hmm"); };   // 说出规律不是猜测也不是考试：不发任何事件
   actions([
@@ -1237,7 +1307,7 @@ function drawReveal2(){   // 揭晓：A 和 C 两垛的缩略图并排，等底�
 }
 function sendState2(){ const k = S.shown; sendState({ station: 2, built: S.built.slice(), last: S.lastBuilt || null, total: k ? BILL2[k].total : null }); }
 function enter2(){
-  gen++; S.station = 2; S.mode = "talk"; head(2, "搭积木机"); hint(""); readout(""); disarmCue(); ghostStop(); scene("s2q");
+  gen++; clearRelay(); setGoal(""); S.station = 2; S.mode = "talk"; head(2, "搭积木机"); hint(""); readout(""); disarmCue(); ghostStop(); scene("s2q");
   S.nb[2] = []; NB.clear(); resetS2();
   ask("拆开算，该写成哪一个？", [
     { label: BILL2.A.label, mis: BILL2.A.mis, feedback: "掰巧克力就是这么拆的，很顺手。搭出来看看。" },
@@ -1248,20 +1318,34 @@ function enter2(){
 function resetS2(){
   Object.assign(S, { built: [], fed: null, shown: null, lastBuilt: null, t2: 0, p2: 0, hold: false, kc: 0, s2done: false, reveal2: false, said2more: false, glowUntil: 0, machShake: 0, face: "wait", screen: "", lit: false, shakeAt: 0, smokeUntil: 0 });
 }
+function nextBill2(){ return S.order2.find(x => !S.built.includes(x)) || S.order2[0]; }
+function relayBill2(){
+  if (S.mode !== "act2" || S.fed || S.built.length >= 3) return;
+  relayCue(() => { const r = billRect(nextBill2()); return [r.x + r.w - 4, r.y + 4, miniR()]; }, 500);
+}
 function act2(){
   const g = S.guess2 || (S.guess && S.guess[2] && BKEYS.find(k => BILL2[k].label === S.guess[2].label));
   S.order2 = g ? [g].concat(BKEYS.filter(k => k !== g)) : BKEYS.slice();
   const L = layout2(); S.cards2 = {}; for (const k of BKEYS) S.cards2[k] = Object.assign({ sc: 1 }, L[k]);
-  S.mode = "act2"; scene("s2"); actions([]); hint("点一张货单，按住摇把，搭一垛一样多的"); readout(""); resetStuck(); sendState2();
+  S.mode = "act2"; scene("s2"); actions([]); hint("点一张货单，按住摇把，搭一垛一样多的"); readout("");
+  setGoal("点下面一张带小圆钮的货单，投进机器", 0, 3, "已搭 0 张");
+  resetStuck(); sendState2();
   svg.focus({ preventScroll: true }); armCue(() => { const r = billRect(S.order2[0]); return [r.x + r.w - 4, r.y + 4, miniR()]; }); S.dirty = true;
 }
 REPLAY[2] = () => { head(2, "搭积木机"); S.nb[2] = []; NB.clear(); resetS2(); act2(); };
 function feed(k){   // 点一张货单：它滑进投货口，这时才出现「按住摇把」
   if (S.mode !== "act2" || S.fed === k) return;
-  act(); touched(); S.shown = null; S.fed = k; S.t2 = S.p2 = 0; S.hold = false; Sfx.snap(); S.dirty = true;
-  actions([{ label: "按住摇把", cls: "hold", hold: true }]); sendState2();
+  progress(); touched(); S.shown = null; S.fed = k; S.t2 = S.p2 = 0; S.hold = false; Sfx.snap(); S.dirty = true;
+  actions([{ label: "按住摇把", cls: "hold", hold: true }]); ringBtn("按住摇把");
+  setGoal("按住下面的「按住摇把」，把方块搭出来", S.built.length, 3, `已搭 ${S.built.length} 张`);
+  sendState2();
 }
-function tearDown(){ act(); S.shown = null; S.fed = null; S.t2 = S.p2 = 0; actions([]); sendState2(); S.dirty = true; }
+function tearDown(){
+  progress(); S.shown = null; S.fed = null; S.t2 = S.p2 = 0; actions([]);
+  const n = S.built.length;
+  setGoal(n === 2 ? "点最后一张没搭过的货单，投进机器" : "再点一张没搭过的货单，投进机器", n, 3, `已搭 ${n} 张`);
+  relayBill2(); sendState2(); S.dirty = true;
+}
 function complete2(){   // 搭完：两垛并排，货签亮出数，实验本记一行
   const k = S.fed, B = BILL2[k], diff = B.total - WARE, isNew = !S.built.includes(k);
   S.hold = false; S.fed = null; S.shown = k; S.lastBuilt = k; S.t2 = S.p2 = 1;
@@ -1275,10 +1359,13 @@ function complete2(){   // 搭完：两垛并排，货签亮出数，实验本�
   sendState2(); S.dirty = true;
   if (S.built.length === BKEYS.length && !S.s2done) return finish2();
   actions([{ label: "拆掉", go: tearDown }]);   // 「拆掉」在搭完那一刻就出现，「按住摇把」同时收起（维护者定案）
-  if (isNew && !S.said2more){ S.said2more = true; say("再搭一张别的，看看会怎样。"); }
+  ringBtn("拆掉");
+  setGoal(S.built.length === 2 ? "点下面的「拆掉」，再试最后一张货单" : "点下面的「拆掉」，再试另一张货单", S.built.length, 3, `已搭 ${S.built.length} 张`);
+  if (isNew && !S.said2more){ S.said2more = true; sayGuide(k === "C" ? "搭对了。再搭一张别的，看看会怎样。" : "不一样多。再搭一张别的，看看会怎样。"); }
+  else if (isNew && S.built.length === 2) sayGuide("还差最后一张货单，点拆掉再试。");
 }
 function finish2(){   // A、B、C 都搭过：这一站完成，揭晓
-  S.s2done = true; S.mode = "talk"; S.reveal2 = true; hint(""); disarmCue(); ghostStop(); observedOnce(2); S.dirty = true;
+  S.s2done = true; S.mode = "talk"; S.reveal2 = true; clearRelay(); setGoal(""); hint(""); disarmCue(); ghostStop(); observedOnce(2); S.dirty = true;
   say("括号里是乘号，一层层摞上去。", "good");
   next("接着说", () => {
     const g = S.guess2, back = g === "A" ? "你猜的那张，拼成了平平一层。" : g === "B" ? "你猜的那张，摞出了画面。" : g === "C" ? "你猜的那张，正好一样高。" : "";
@@ -1359,14 +1446,26 @@ function draw3(){
 }
 function sendState3(){ sendState({ station: 3, order: S.order, cards: S.cards.map(c => c.v) }); }
 const vals = () => S.cards.map(c => c.v);
+function updateGoal3(){
+  if (S.mode !== "act3") return;
+  const s = sit3(), done = Math.max(0, S.order - 1), tagTxt = `第 ${S.order} 张`;
+  if (s.k === "sum") setGoal("这两步算不动，点「拼回去」换乘法切", done, 3, tagTxt);
+  else if (s.k === "choose") setGoal("选一种乘法切法，凑出小算的好朋友", done, 3, tagTxt);
+  else if (s.k === "dead") setGoal("算不动了，点「拆回去」换一对先乘", done, 3, tagTxt);
+  else if (s.k === "cut") setGoal(`拖上面的小刀到 ${s.c.v} 上，把它切开`, done, 3, tagTxt);
+  else setGoal("点两张数字卡，让小算先乘它们", done, 3, tagTxt);
+}
 function startBill(n){
   S.order = n; S.cards = MODEL.bills3[n - 1].map(v => newCard(v, n === 3 && MODEL.cuts3[v]));
   S.sel = null; S.pair = null; S.sumMode = null; S.choose = null; S.billCheck = false; S.busy = false; S.kc = 0;
   if (n === 3){ S.path3 = [vals()]; S.split32 = null; }
-  layout3(); resetStuck(); sendState3(); S.dirty = true;
+  layout3(); resetStuck(); sendState3(); updateGoal3();
+  if (n === 3) knifeAppear(true);   // 货单 3 一出场就亮出小刀，不用等先碰一次壁（#281 v4）
+  else if (n === 2) relayCue(() => { const c = S.cards[0]; return [c.x + c.w - 3, c.y + 3, miniR()]; }, 500);
+  S.dirty = true;
 }
 function enter3(){
-  gen++; S.station = 3; S.mode = "act3"; head(3, "帮小算过货单"); readout(""); disarmCue(); ghostStop(); scene("s3");
+  gen++; clearRelay(); setGoal(""); S.station = 3; S.mode = "act3"; head(3, "帮小算过货单"); readout(""); disarmCue(); ghostStop(); scene("s3");
   S.nb[3] = []; NB.clear();
   Object.assign(S, { doneBills: [], wow3: 0, wow3T: 0, s3done: false, said25: false, saidSwap: S.saidSwap || false, sumTok: 0, face: "wait", screen: "？", lit: false, shakeAt: 0, smokeUntil: 0,
     kn3: { on: false, x: -80, y: ST3.knife[1], drag: false, back: false, kb: false } });
@@ -1378,15 +1477,23 @@ REPLAY[3] = () => { S.saidSwap = false; enter3(); };   // 重玩第 3 站：从�
 const actions3 = () => [{ label: "拆回去", cls: "ghost", go: resetBill }];
 function resetBill(){   // 拆回去：回到这张货单的开头
   if (S.mode !== "act3" || S.busy) return;
-  act(); ghostStop(); const n = S.order;
+  progress(); ghostStop(); const n = S.order;
   S.cards = MODEL.bills3[n - 1].map(v => newCard(v, n === 3 && MODEL.cuts3[v]));
   S.sel = null; S.pair = null; S.sumMode = null; S.choose = null; S.kn3.kb = false; S.kc = 0;
   S.screen = "？"; S.face = "wait"; S.lit = false;   // 货单回到开头，肚子也回到「？」（独立审查建议 1）
   if (n === 3){ S.path3 = [vals()]; S.split32 = null; knifeHome(); }
-  layout3(); actions(actions3()); Sfx.tap(); sendState3(); S.dirty = true;
+  layout3(); actions(actions3()); Sfx.tap(); sendState3(); updateGoal3();
+  if (n === 3) relayCue(() => [S.kn3.x, S.kn3.y, gripR()], 500);
+  S.dirty = true;
 }
 function knifeHome(){ S.kn3.back = false; S.kn3.drag = false; S.kn3.tx = ST3.knife[0]; S.kn3.ty = ST3.knife[1]; }
-function knifeAppear(){ if (S.kn3.on) return; S.kn3.on = true; S.kn3.x = reduced ? ST3.knife[0] : 40; S.kn3.y = ST3.knife[1]; knifeHome(); say(`拿刚才的小刀，切开 ${S.cards.find(c => MODEL.cuts3[c.v]).v} 试试。`); S.dirty = true; }
+function knifeAppear(speak = true){
+  if (!S.kn3.on){ S.kn3.on = true; S.kn3.x = reduced ? ST3.knife[0] : 40; S.kn3.y = ST3.knife[1]; knifeHome(); }
+  const cut = S.cards.find(c => MODEL.cuts3[c.v]);
+  if (speak && cut) sayGuide(`拿刚才的小刀，切开 ${cut.v} 试试。`);
+  if (cut) relayCue(() => [S.kn3.x, S.kn3.y, gripR()], 600);
+  S.dirty = true;
+}
 function tapCard(id){
   if (!cardsFree()) return;
   act(); touched();
@@ -1415,15 +1522,17 @@ function tryPair(a, b, before){
     S.face = "ok"; S.screen = String(r.v); S.lit = true; boardHi(r.rows); Sfx.hop(4);
     NB.add({ icon: billIcon(), formula: `${ca.v}×${cb.v}=${r.v}`, total: String(r.v), robot: "ok", text: `${ca.v}×${cb.v} = ${r.v}`, tot: "" });
     if (S.order === 3) pushPath();
-    progress(); sendState3(); S.dirty = true;
-    later(380, () => { S.pair = null; S.dirty = true; if (S.cards.length === 1) billDone(); else S.busy = false; });
+    progress(); sendState3(); updateGoal3(); S.dirty = true;
+    later(380, () => { S.pair = null; S.dirty = true; if (S.cards.length === 1) billDone(); else { S.busy = false; updateGoal3(); } });
     return;
   }
   smoke(); NB.add({ icon: billIcon(), formula: `${ca.v}×${cb.v}`, total: "", robot: "smoke", text: `${ca.v}×${cb.v}`, tot: "算不动" });
   S.dirty = true;
   later(MODEL.smokeMs, () => {   // 两张卡落回原处
     S.cards = before; S.pair = null; S.busy = false; layout3(); S.screen = "？"; S.dirty = true;
-    if (S.order === 3) knifeAppear();
+    updateGoal3();
+    if (S.order === 3 && hasCuttable()) knifeAppear(true);
+    else if (sit3().k === "dead"){ ringBtn("拆回去"); sayGuide("走不通了，拆回去试试。"); }
     fail("pair:" + [ca.v, cb.v].sort((x, y) => x - y).join(","));
   });
 }
@@ -1438,10 +1547,10 @@ function billDone(){   // 只剩一张卡：就是这张货单的答案
   const { x, y } = ST3.bill;
   S.doneBills.push({ v, x: x + 160, y: y + 50, tx: ST3.done[0] - 72, ty: ST3.done[1] + (S.doneBills.length) * 40, hold: performance.now() + (reduced ? 0 : 700) });
   if (S.order === 3) return done3();
-  later(1000, () => { startBill(S.order + 1); S.busy = false; });
+  later(1000, () => { S.busy = false; startBill(S.order + 1); });
 }
 function done3(){   // 第 3 张算出 800：第 2 站那垛浮回来
-  S.s3done = true; S.mode = "talk"; S.sel = null; hint(""); disarmCue(); ghostStop(); clearRings();
+  S.s3done = true; S.mode = "talk"; S.sel = null; clearRelay(); setGoal(""); hint(""); disarmCue(); ghostStop(); clearRings();
   S.wow3T = 1; observedOnce(3); sendState3();
   const f = (S.split32 || []).slice();
   say(`32 切成 ${f.join("×")}，就是刚才那垛。`, "good");   // 按孩子最后切成的样子说（Luka 2026-12-01 定）
@@ -1461,7 +1570,7 @@ function dropKnife(c){
 function knifeOn(c){   // 刀落在 32 或 16 上：卡上一道切缝，#actions 里出现切法按钮
   act(); S.choose = c.id; S.kn3.tx = c.x + c.w / 2; S.kn3.ty = c.y - 36; S.kn3.drag = false; Sfx.snap(); progress();
   actions(MODEL.cuts3[c.v].map(part => ({ label: part[2] === "+" ? `${part[0]} + ${part[1]}` : `${part[0]}×${part[1]}`, go: () => doSplit(c.id, part) })).concat(actions3()));
-  S.dirty = true;
+  updateGoal3(); S.dirty = true;
 }
 function doSplit(id, [p, q, op]){
   if (S.choose !== id || S.mode !== "act3") return;
@@ -1472,8 +1581,8 @@ function doSplit(id, [p, q, op]){
     const r1a = robotCan(other, p), r2a = robotCan(other, q);   // 小算两行都试
     S.sumMode = { other, p, q, ok1: r1a.ok, ok2: r2a.ok }; knifeHome();
     smoke(); NB.add({ icon: billIcon(), formula: `${other}×${p}+${other}×${q}`, total: "", robot: r1a.ok && r2a.ok ? "ok" : "smoke", text: `${other}×${p} + ${other}×${q}`, tot: "算不动" });
-    say("也对，可这两步小算都算不动。", "hmm");
-    actions([{ label: "拼回去", go: unSum }].concat(actions3()));
+    sayGuide("也对，可这两步小算都算不动。", "hmm");
+    actions([{ label: "拼回去", go: unSum }].concat(actions3())); ringBtn("拼回去"); updateGoal3();
     const tok = ++S.sumTok, g = gen;
     setTimeout(() => { if (g === gen && S.sumMode && S.sumTok === tok) unSum(); }, MODEL.sumBackMs);   // 不点「拼回去」，4 秒后也拼回去
     S.dirty = true; return;
@@ -1482,13 +1591,17 @@ function doSplit(id, [p, q, op]){
   a.spawnX = c.x; b.spawnX = c.x + c.w / 2;
   S.cards.splice(i, 1, a, b);
   S.split32 = S.cards.filter(o => o.from32).map(o => o.v).sort((x, y) => x - y);
-  pushPath(); knifeHome(); Sfx.snap(); layout3(); actions(actions3()); progress(); sendState3(); S.dirty = true;
+  pushPath(); knifeHome(); Sfx.snap(); layout3(); actions(actions3()); progress(); sendState3(); updateGoal3();
+  const st = sit3();
+  if (st.k === "cut"){ relayCue(() => [S.kn3.x, S.kn3.y, gripR()], 500); sayGuide(`场上有 ${st.c.v}，再用小刀切开它。`); }
+  else if (st.k === "friend"){ relayCue(() => [st.a.x + st.a.w - 3, st.a.y + 3, miniR()], 500); sayGuide("现在有好朋友了，点两张卡配对。"); }
+  S.dirty = true;
 }
-function unSum(){ if (!S.sumMode) return; act(); S.sumMode = null; S.screen = "？"; knifeHome(); actions(actions3()); S.dirty = true; }
+function unSum(){ if (!S.sumMode) return; act(); S.sumMode = null; S.screen = "？"; knifeHome(); actions(actions3()); updateGoal3(); relayCue(() => [S.kn3.x, S.kn3.y, gripR()], 500); S.dirty = true; }
 
-/* ============ 6. 卡住的时候：20 秒没有有效操作，或者同一种失败连着两次。提示分三级（设计说明 0.3） ============ */
-function act(){ S.lastAct = performance.now(); clearRings(); ghostStop(); if (S.stuckCue){ S.stuckCue = false; hideCue(); } }
-function progress(){ act(); S.hl = 0; S.failKey = ""; S.failN = 0; }
+/* ============ 6. 卡住的时候：8 秒没有有效进展，或者同一种失败连着两次。提示分三级（#281 v4） ============ */
+function act(){ S.lastAct = performance.now(); clearRelay(); clearRings(); ghostStop(); if (S.stuckCue){ S.stuckCue = false; hideCue(); } }
+function progress(){ act(); S.lastProg = performance.now(); S.hl = 0; S.failKey = ""; S.failN = 0; }
 function fail(key){
   act();
   if (S.failKey === key) S.failN++; else { S.failKey = key; S.failN = 1; }
@@ -1503,25 +1616,25 @@ const elClient = el => () => { const r = el.getBoundingClientRect(); return [r.l
 function stuck(){
   if (!/^act/.test(S.mode) || S.busy) { S.pendingStuck = true; return; }
   S.pendingStuck = false; S.hl = S.hl % 3 + 1; const L = S.hl;
-  S.lastAct = performance.now(); clearRings(); ghostStop();
+  S.lastAct = S.lastProg = performance.now(); clearRings(); ghostStop();
   if (S.mode === "act1") stuck1(L); else if (S.mode === "act2") stuck2(L); else stuck3(L);
 }
 function stuck1(L){   // 第 1 站只有一种局面：还有没切过的方向
   const i = Math.max(0, KN.findIndex(K => !S.cuts.includes(K.kind))), [gx, gy] = knifeAt(i), K = KN[i];
-  if (L === 1){ say("哪个方向还没切？"); stuckRing(gx, gy, gripR()); }
+  if (L === 1){ sayGuide("哪个方向还没切？"); stuckRing(gx, gy, gripR()); }
   if (L === 2) ghostPlay([{ at: svgClient(gx, gy), press: true }, { at: svgClient(gx + K.dir[0] * K.travel * .6, gy + K.dir[1] * K.travel * .6), press: true, hold: true }, { at: svgClient(gx, gy) }]);
   if (L === 3){ const k = S.k[i]; k.t = k.p = .45; k.parked = true; S.dirty = true; }   // 那把刀自己切进去一半停住，等他推完
 }
 function stuck2(L){
   if (S.fed){   // 投了货单、还没搭完
     const hb = document.querySelector("#actions .btn.hold");
-    if (L === 1){ say("按住摇把。"); ringBtn("按住摇把"); }
+    if (L === 1){ sayGuide("按住摇把。"); ringBtn("按住摇把"); }
     if (L === 2 && hb) ghostPlay([{ at: elClient(hb), press: true }, { at: elClient(hb), press: true, hold: true }]);
     if (L === 3){ S.t2 = Math.max(S.t2, .5); S.dirty = true; }   // 机器自己搭到一半停住
     return;
   }
   const k = S.built.length ? (S.order2.find(x => !S.built.includes(x)) || S.order2[0]) : S.order2[0], r = billRect(k), gx = r.x + r.w - 4, gy = r.y + 4;
-  if (L === 1){ say(S.built.length ? "再点一张货单。" : "点一张货单试试。"); stuckRing(gx, gy, miniR()); }
+  if (L === 1){ sayGuide(S.built.length ? "再点一张货单。" : "点一张货单试试。"); stuckRing(gx, gy, miniR()); }
   if (L === 2) ghostPlay([{ at: svgClient(r.x + r.w / 2, r.y + r.h / 2), press: true }]);
   if (L === 3) feed(k);   // 替他把最前面那张投进口里，等他按摇把
 }
@@ -1541,20 +1654,20 @@ function stuck3(L){
   if (s.k === "sum") return;
   if (s.k === "choose"){ const b = document.querySelector("#actions button"); if (b) b.classList.add("gring"); return; }
   if (s.k === "friend" || s.k === "step"){
-    if (L === 1){ say(s.k === "friend" ? "哪两个数凑起来，正好是好朋友？" : "哪两个，小算算得动？"); if (s.k === "friend") boardHi(s.row, 6000); stuckRing(s.a.x + s.a.w - 3, s.a.y + 3, miniR()); }
+    if (L === 1){ sayGuide(s.k === "friend" ? "哪两个数凑起来，正好是好朋友？" : "哪两个，小算算得动？"); if (s.k === "friend") boardHi(s.row, 6000); stuckRing(s.a.x + s.a.w - 3, s.a.y + 3, miniR()); }
     if (L === 2) ghostPlay([{ at: svgClient(...cc(s.a)), press: true }, { at: svgClient(...cc(s.b)), press: true }]);
     if (L === 3){ S.sel = s.a.id; layout3(); S.dirty = true; }   // 第一张自动抬起，等他点第二张
     return;
   }
   if (s.k === "cut"){
-    knifeAppear();
-    if (L === 1){ say(`拿小刀切开 ${s.c.v} 试试。`); stuckRing(ST3.knife[0], ST3.knife[1], gripR()); }
+    knifeAppear(false);
+    if (L === 1){ sayGuide(`拿小刀切开 ${s.c.v} 试试。`); stuckRing(ST3.knife[0], ST3.knife[1], gripR()); }
     if (L === 2) ghostPlay([{ at: svgClientF(() => [S.kn3.x, S.kn3.y]), press: true }, { at: svgClient(s.c.x + s.c.w / 2, s.c.y - 40), press: true, hold: true }]);
     if (L === 3) knifeOn(s.c);   // 刀自己落到那张卡上，切法按钮亮出来，等他点
     return;
   }
   const rb = ringBtn("拆回去");   // 走不通
-  if (L === 1) say("走不通了，拆回去试试。");
+  if (L === 1) sayGuide("走不通了，拆回去试试。");
   if (L === 2 && rb){ rb.classList.remove("gring"); ghostPlay([{ at: elClient(rb), press: true }]); }
 }
 /* 虚影手：在画面上示范一遍动作（HTML 浮层，不碰 #stage 的触摸层） */
@@ -1601,7 +1714,7 @@ function drawEnd(){
     const cap = Math.floor((base - 172) / u);   // B 那垛停在格子里、标题下面，上面一个箭头表示「还在往上摞」，不再压住「我搭的两垛」
     s += `<g data-stack="${k}">` + drawBuilt(k, 1, [x0, base], u, { cls: "k1", grid: false, cap });
     if (k === "B"){ const ty = base - cap * u - 22; s += P(`M${cx + 6} ${r1(ty - 4)}V${r1(ty - 24)}M${cx - 4} ${r1(ty - 14)}L${cx + 6} ${r1(ty - 24)}L${cx + 16} ${r1(ty - 14)}`, "k", 'stroke-width="2.6"'); }
-    s += TC(cx + 6, 286, BILL2[k].label, "sm") + TC(cx + 6, 308, `${BILL2[k].total} 块`, "sm") + `</g>`;
+    s += TC(cx + 6, 286, BILL2[k].label, "sm2") + TC(cx + 6, 308, `${BILL2[k].total} 块`, "sm2") + `</g>`;
   });
   const hw = textW("我搭的两垛", nar ? 21 : 17) + 12;
   s += `<rect x="400" y="${nar ? 86 : 90}" width="${r1(hw)}" height="${nar ? 28 : 24}" rx="4" class="pane"/>` + T(406, 108, "我搭的两垛", "lb") + `</g>`;
@@ -1624,7 +1737,7 @@ function drawEnd(){
   return s;
 }
 function enterEnd(){
-  gen++; S.station = STATIONS + 1; S.mode = "end"; head(0, "我的速算本"); hint(""); disarmCue(); ghostStop(); clearRings(); scene("end");
+  gen++; clearRelay(); setGoal(""); S.station = STATIONS + 1; S.mode = "end"; head(0, "我的速算本"); hint(""); disarmCue(); ghostStop(); clearRings(); scene("end");
   $("notebook").hidden = true;
   readout(endReadouts().join(" · "));
   say("这是你的速算本。三格都是你自己做出来的。", "good");
@@ -1642,9 +1755,13 @@ function toSvg(e){ const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.c
 function hit(q){
   const half = hitSize() / 2;
   if (S.mode === "act1") for (let i = 0; i < KN.length; i++){ if (!knifeFree(i)) continue; const [gx, gy] = knifeAt(i); if (Math.abs(q.x - gx) < half && Math.abs(q.y - gy) < half) return { kind: "knife", i }; }
-  if (S.mode === "act2") for (const k of S.order2){
-    if (!billFree(k)) continue; const r = billRect(k), padY = Math.max(0, (48 * pxScale() - r.h) / 2);
-    if (q.x > r.x - 6 && q.x < r.x + r.w + 6 && q.y > r.y - padY - 6 && q.y < r.y + r.h + padY + 6) return { kind: "bill", k };
+  if (S.mode === "act2"){
+    for (const k of S.order2){
+      if (!billFree(k)) continue; const r = billRect(k), padY = Math.max(0, (48 * pxScale() - r.h) / 2);
+      if (q.x > r.x - 6 && q.x < r.x + r.w + 6 && q.y > r.y - padY - 6 && q.y < r.y + r.h + padY + 6) return { kind: "bill", k };
+    }
+    const m = ST2.mach;
+    if (q.x >= m.x - 6 && q.x <= m.x + m.w + 6 && q.y >= m.y - 12 && q.y <= m.y + m.h + 6) return { kind: "machine" };
   }
   if (S.mode === "act3" && !S.busy){
     if (knifeShown() && !S.choose && !S.kn3.back && Math.abs(q.x - S.kn3.x) < half && Math.abs(q.y - S.kn3.y) < half) return { kind: "kn3" };
@@ -1688,6 +1805,17 @@ function endDrag(e){
   if (d.kind === "kn3"){ S.kn3.drag = false; if (e.type === "pointerup" && S.mode === "act3"){ const [tx, ty] = tipOf(S.kn3.x, S.kn3.y); dropKnife(cardUnder(tx, ty) || cardUnder(S.kn3.x, S.kn3.y)); } else knifeHome(); }
   if (e.type !== "pointerup") return;
   if (d.kind === "bill" && !d.moved) feed(d.k);
+  if (d.kind === "machine" && !d.moved){
+    if (!S.fed){
+      Sfx.nudge();
+      const r = billRect(nextBill2());
+      stuckRing(r.x + r.w - 4, r.y + 4, miniR());
+      sayGuide("先点下面一张货单，投进机器。");
+    } else {
+      Sfx.tap(); ringBtn("按住摇把");
+      sayGuide("按住下面的「按住摇把」按钮。");
+    }
+  }
   if (d.kind === "card" && !d.moved) tapCard(d.id);
 }
 for (const ev of ["pointerup", "pointercancel"]) svg.addEventListener(ev, endDrag);
@@ -1742,7 +1870,7 @@ function frame(now){
     });
   }
   if (S.scene === "s2"){
-    if (S.hold && S.mode === "act2" && S.fed){ const ps = Math.round(S.t2 * 16); S.t2 = clamp(S.t2 + dt / MODEL.buildSecs); if (Math.round(S.t2 * 16) !== ps) Sfx.tick(Math.round(S.t2 * 16) % 12); S.lastAct = now; }
+    if (S.hold && S.mode === "act2" && S.fed){ const ps = Math.round(S.t2 * 16); S.t2 = clamp(S.t2 + dt / MODEL.buildSecs); if (Math.round(S.t2 * 16) !== ps) Sfx.tick(Math.round(S.t2 * 16) % 12); S.lastAct = S.lastProg = now; }
     if (S.fed) follow(S, "p2", S.t2, k, 1e-3);
     if (S.mode === "act2" && S.fed && S.t2 >= .985 && S.p2 > .975) complete2();   // 到 98.5% 算搭完（教训 3）
     const L = layout2();
@@ -1759,7 +1887,7 @@ function frame(now){
   }
   if (/^act/.test(S.mode)){
     if (S.pendingStuck && !S.busy && !drag) stuck();
-    else if (now - (S.lastAct || now) > MODEL.stuckMs && !drag && !S.hold) stuck();   // 20 秒没有一次有效操作
+    else if (now - (S.lastProg || now) > MODEL.stuckMs && !drag && !S.hold && !S.busy) stuck();   // 8 秒没有有效进展（瞎点不清零）
   }
   if (S.animUntil){ S.dirty = true; if (now > S.animUntil) S.animUntil = 0; }
   ghostTick(now);
