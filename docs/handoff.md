@@ -82,12 +82,13 @@ _这一段由 `tools/status_gen.py` 按 `docs/constellations/zero-to-one/status.
 <!-- status:begin energy-dock -->
 _这一段由 `tools/status_gen.py` 按 `docs/constellations/energy-dock/status.yaml` 生成，不要手改。_
 
-**标杆星座「省力的机器和能量账本」**（2026-11-28；主 issue #193；完整任务说明从 `docs/constellations/energy-dock/index.md` 看起）：6 颗星：完成 0、等验收 0、在做 0、草案 6。试玩页 https://deepnorth2077.github.io/Curio/preview/lever/
+**标杆星座「省力的机器和能量账本」**（2026-12-15；主 issue #193；完整任务说明从 `docs/constellations/energy-dock/index.md` 看起）：6 颗星：完成 0、等验收 0、在做 1、草案 5。试玩页 https://deepnorth2077.github.io/Curio/preview/lever/
 
 | 星 | 状态 | 主要 PR | 在等什么 |
 | --- | --- | --- | --- |
+| 第 1 颗「杠杆：把支点挪一格」 | 在做 | #218、#222 | 冻结交付 A 走查并派发实现 |
 
-**现在**：杠杆 v3 在 2026-11-23 被打回。v4 设计（每站目标卡）已审，存在 drafts/，还没派发：派发前要改成现在的原稿格式、按 kit/2 重做实现部分。23 日按旧骨架的那次外部派发作废。其余五颗等杠杆通过家庭验收再重新设计。
+**现在**：杠杆 v4 原稿与知识点卡已按现行模板重排并通过独立设计审查，待冻结交付 A 走查后派发实现。其余五颗等杠杆通过家庭验收再重新设计。
 <!-- status:end energy-dock -->
 
 <!-- status:begin newton-track -->
